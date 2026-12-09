@@ -35,6 +35,7 @@ struct Args {
     print_rules: bool,
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 trait ThroneHook: Send + Sync {
     /// Disarms Throne's native kill_switch + TUN and returns whether TUN was previously enabled.
     fn disarm_for_bypass(&self, cfg: &SentinelConfig) -> bool;
@@ -93,6 +94,7 @@ impl ThroneHook for LiveThroneHook {
 
 struct SharedState {
     cfg: SentinelConfig,
+    #[cfg_attr(not(unix), allow(dead_code))]
     cfg_path: Option<PathBuf>,
     bypass_until: Option<i64>,
     bypass_reason: Option<String>,
@@ -232,6 +234,7 @@ fn write_status_atomic(path_str: &str, status: &DaemonStatus) -> Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 fn restart_throne_service() -> Result<String> {
     #[cfg(target_os = "macos")]
     {
@@ -267,6 +270,7 @@ fn restart_throne_service() -> Result<String> {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 fn handle_request(
     state: &Arc<Mutex<SharedState>>,
     hook: &dyn ThroneHook,

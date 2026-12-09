@@ -40,9 +40,9 @@ tray-icon = "0.19"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-sentinel-core = { path = "crates/sentinel-core" }
-sentinel-api = { path = "crates/sentinel-api" }
-sentinel-fw = { path = "crates/sentinel-fw" }
+sentinel-core = { version = "0.1.0", path = "crates/sentinel-core" }
+sentinel-api = { version = "0.1.0", path = "crates/sentinel-api" }
+sentinel-fw = { version = "0.1.0", path = "crates/sentinel-fw" }
 
 [profile.release]
 lto = true
