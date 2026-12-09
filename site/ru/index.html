@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light" data-asset-base="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>throne-sentinel: fail-closed PF-страж для Throne headless</title>
+  <meta name="description" content="Fail-closed PF-страж для macOS, контроллер в меню-баре, CLI и апдейтер с проверкой SHA-256 для Throne headless. Написан на Rust без Electron.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4ede0" id="meta-theme-color">
+
+  <link rel="canonical" href="https://websanya.github.io/throne-sentinel/ru/">
+  <link rel="alternate" hreflang="en" href="https://websanya.github.io/throne-sentinel/">
+  <link rel="alternate" hreflang="ru" href="https://websanya.github.io/throne-sentinel/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://websanya.github.io/throne-sentinel/">
+  <link rel="alternate" type="text/markdown" href="https://websanya.github.io/throne-sentinel/ru/index.md">
+  <link rel="me" href="https://websanya.ru/">
+  <link rel="me" href="https://github.com/websanya">
+  <link rel="me" href="https://t.me/websanya">
+  <link rel="me" href="https://habr.com/ru/users/websanya/">
+  <link rel="me" href="https://contacts.usetech.ru/websanya/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="websanya Open Source">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:title" content="throne-sentinel: fail-closed PF-страж для Throne headless">
+  <meta property="og:description" content="Fail-closed PF-страж для macOS, контроллер в меню-баре, CLI и апдейтер с проверкой SHA-256 для Throne headless. Написан на Rust без Electron.">
+  <meta property="og:url" content="https://websanya.github.io/throne-sentinel/ru/">
+  <meta property="og:image" content="https://websanya.github.io/throne-sentinel/og-image-ru.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="throne-sentinel: fail-closed PF-страж для macOS и вывод статуса CLI">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="throne-sentinel: fail-closed PF-страж для Throne headless">
+  <meta name="twitter:description" content="Fail-closed PF-страж для macOS, контроллер в меню-баре, CLI и апдейтер с проверкой SHA-256 для Throne headless. Написан на Rust без Electron.">
+  <meta name="twitter:image" content="https://websanya.github.io/throne-sentinel/og-image-ru.png">
+  <meta name="twitter:image:alt" content="throne-sentinel: fail-closed PF-страж для macOS и вывод статуса CLI">
+
+  <link rel="icon" href="../favicon.ico" sizes="32x32">
+  <link rel="icon" type="image/png" sizes="48x48" href="../favicon-48x48.png">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png">
+  <link rel="manifest" href="../site.webmanifest">
+  <link rel="preload" as="image" href="../assets/sentinel-overview-ru.webp" fetchpriority="high">
+
+  <script src="../theme-init.js"></script>
+  <link rel="stylesheet" href="../styles.css">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Person",
+      "@id": "https://websanya.ru/#/schema/person/d2396e7429f1981ab0b746873ae3a117",
+      "name": "Александр Гончаров",
+      "alternateName": [
+        "websanya",
+        "Alexander Goncharov",
+        "Вебсаня"
+      ],
+      "url": "https://websanya.ru/",
+      "sameAs": [
+        "https://github.com/websanya",
+        "https://t.me/websanya",
+        "https://habr.com/ru/users/websanya/",
+        "https://contacts.usetech.ru/websanya/"
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://websanya.github.io/throne-sentinel/ru/#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Открытые проекты websanya",
+          "item": "https://websanya.github.io/ru/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "throne-sentinel",
+          "item": "https://websanya.github.io/throne-sentinel/ru/"
+        }
+      ]
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://websanya.github.io/throne-sentinel/ru/#webpage",
+      "url": "https://websanya.github.io/throne-sentinel/ru/",
+      "name": "throne-sentinel: fail-closed PF-страж для Throne headless",
+      "description": "Fail-closed PF-страж для macOS, контроллер в меню-баре, CLI и апдейтер с проверкой SHA-256 для Throne headless. Написан на Rust без Electron.",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://websanya.github.io/#website"
+      },
+      "breadcrumb": {
+        "@id": "https://websanya.github.io/throne-sentinel/ru/#breadcrumb"
+      },
+      "author": {
+        "@id": "https://websanya.ru/#/schema/person/d2396e7429f1981ab0b746873ae3a117"
+      },
+      "datePublished": "2026-12-09",
+      "dateModified": "2026-12-09",
+      "relatedLink": [
+        "https://websanya.github.io/muos-observer/ru/",
+        "https://websanya.ru/"
+      ],
+      "primaryImageOfPage": {
+        "@type": "ImageObject",
+        "url": "https://websanya.github.io/throne-sentinel/og-image-ru.png",
+        "width": 1200,
+        "height": 630
+      },
+      "mainEntity": {
+        "@id": "https://websanya.github.io/throne-sentinel/#software"
+      }
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "SoftwareSourceCode"
+      ],
+      "@id": "https://websanya.github.io/throne-sentinel/#software",
+      "name": "throne-sentinel",
+      "description": "Fail-closed PF-страж для macOS, контроллер в меню-баре, CLI и апдейтер с проверкой SHA-256 для Throne headless. Написан на Rust без Electron.",
+      "url": "https://websanya.github.io/throne-sentinel/ru/",
+      "codeRepository": "https://github.com/websanya/throne-sentinel",
+      "programmingLanguage": "Rust",
+      "operatingSystem": "macOS",
+      "applicationCategory": "SecurityApplication",
+      "softwareVersion": "0.1.0",
+      "datePublished": "2026-12-09",
+      "dateModified": "2026-12-09",
+      "license": "https://opensource.org/license/mit",
+      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/throne-sentinel-v0.1.0-macos-arm64.zip",
+      "installUrl": "https://github.com/websanya/homebrew-tap",
+      "softwareRequirements": "macOS 13+ (Apple Silicon или Intel), Throne 1.4.6+ с включенным локальным API",
+      "softwareHelp": "https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md",
+      "featureList": [
+        "Fail-closed демон резервной защиты macOS PF (com.apple/001.throne-sentinel-fallback)",
+        "Автоопределение активного физического WAN-интерфейса (firewall.interface = auto)",
+        "Нативный Rust-клиент Throne API v1 (HMAC-SHA256 и ChaCha20-Poly1305)",
+        "Глубокая проверка Anti-TSPU с обнаружением зависаний Fake-Green",
+        "Контроллер в меню-баре и локальный Battle-Card Web UI (127.0.0.1:9097)",
+        "Fail-closed апдейтер с проверкой SHA-256, контракта Throne и автоматическим откатом",
+        "Совместимость с корпоративными VPN через root-проверяемые статические и динамические хуки PF"
+      ],
+      "screenshot": {
+        "@type": "ImageObject",
+        "url": "https://websanya.github.io/throne-sentinel/assets/sentinel-overview-ru.webp",
+        "width": 1280,
+        "height": 720
+      },
+      "author": {
+        "@id": "https://websanya.ru/#/schema/person/d2396e7429f1981ab0b746873ae3a117"
+      },
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://websanya.github.io/throne-sentinel/ru/#faq",
+      "inLanguage": "ru",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Зачем нужен отдельный страж, если в Throne уже есть встроенный kill switch?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Штатный якорь 000.throne-guard.* работает, пока запущен сам Throne. Если процесс упадет, перезапустится во время обновления или поднимется позже сетевого стека после сна macOS, трафик может уйти мимо туннеля. throne-sentineld держит якорь 001.throne-sentinel-fallback независимо и удерживает собственный токен pfctl -E."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Что происходит при переключении с Wi-Fi на USB-C Ethernet или док-станцию?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "При firewall.interface = auto демон на каждом тике проверяет состояние маршрутов macOS через scutil, route и netstat, отсекает виртуальные utun и loopback и автоматически перезагружает правила под новый физический интерфейс. Во время короткого офлайна при выходе из сна удерживается последний валидный интерфейс, чтобы PF оставался закрытым."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Можно ли вернуться обратно к обычному оконному Throne.app?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Да. Выполните throne-sentinel mode gui или нажмите «Switch to Throne GUI» в меню-баре. Sentinel остановит фоновый LaunchDaemon, не снимая резервный PF-якорь, откроет десктопный Throne.app в пользовательской сессии и восстановит активный профиль без окна утечки."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Как отключить все службы и вернуть обычный прямой интернет?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Выполните sudo throne-sentinel stop, чтобы выгрузить оба демона и очистить PF (в фоне не останется ни одной службы), либо sudo throne-sentinel unlock-direct для бессрочного прямого режима без удаления. Полностью убрать демоны, LaunchAgent, бандл и правила PF можно командой sudo throne-sentinel uninstall."
+          }
+        }
+      ]
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Перейти к основному содержимому</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./">
+        <img src="../favicon.svg" alt="" width="24" height="24">
+        <span>throne-sentinel</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+          <a href="#components">Компоненты</a>
+          <a href="#install">Установка</a>
+          <a href="#roadmap">План</a>
+          <a href="#faq">Вопросы</a>
+      </nav>
+      <div class="controls">
+        <div class="segmented" role="group" aria-label="Language">
+          <a class="seg-btn" href="../" hreflang="en" lang="en">EN</a>
+          <a class="seg-btn" href="./" hreflang="ru" lang="ru" aria-current="page">RU</a>
+        </div>
+        <div class="segmented" role="group" aria-label="Theme">
+          <button type="button" class="seg-btn" data-theme-choice="system" aria-pressed="true">Авто</button>
+          <button type="button" class="seg-btn" data-theme-choice="light" aria-pressed="false">Светлая</button>
+          <button type="button" class="seg-btn" data-theme-choice="dark" aria-pressed="false">Темная</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <div class="container">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="https://websanya.github.io/ru/">Открытые проекты websanya</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">throne-sentinel</span>
+      </nav>
+
+      <section class="hero">
+        <span class="eyebrow">Rust · macOS PF · v0.1.0 · MIT</span>
+        <h1>Fail-closed страж и контроллер для Throne headless</h1>
+        <p class="lead">Когда Throne работает без окна в режиме --headless, его падение или поздний старт после сна могут выпустить трафик мимо туннеля. throne-sentinel держит отдельный root-якорь macOS PF, сам отслеживает переключение между Wi-Fi и проводным Ethernet и дает легкий меню-бар на Rust, локальный Battle-Card интерфейс и апдейтер с автооткатом. Проверено на Apple Silicon с Throne 1.4.6.</p>
+        <div class="pill-row">
+          <span class="pill pill-jade">3 бинарника на Rust (~7,2 МБ)</span>
+          <span class="pill">Без Electron</span>
+          <span class="pill">Auto WAN PF-страж</span>
+          <span class="pill">Без автосмены профилей</span>
+        </div>
+        <div class="hero-links">
+          <a class="btn btn-primary" href="#install">Установить на macOS</a>
+          <a class="btn" href="https://github.com/websanya/throne-sentinel">Репозиторий GitHub</a>
+          <a class="btn" href="https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md">Архитектура</a>
+        </div>
+        <figure class="hero-figure">
+          <img src="../assets/sentinel-overview-ru.webp" alt="Схема разделения привилегий и стека якорей macOS Packet Filter в throne-sentinel" width="1280" height="720" fetchpriority="high">
+          <figcaption>Разделение привилегий на macOS: непривилегированные трей и CLI общаются с Throne API v1, а root-демон throne-sentineld держит резервный якорь 001.throne-sentinel-fallback.</figcaption>
+        </figure>
+      </section>
+
+      <section id="components">
+        <h2>Три небольших бинарника и четкая граница привилегий</h2>
+        <p class="section-intro">Повседневное управление туннелем работает без прав администратора. Права root есть только у демона файрвола, а любой bypass, смена режима или обновление требуют подтверждения через Touch ID.</p>
+        <div class="card-grid">
+        <article class="card">
+          <span class="card-tag">root LaunchDaemon · ~1,0 МБ</span>
+          <h3><code>throne-sentineld</code></h3>
+          <p>Держит якорь com.apple/001.throne-sentinel-fallback за нативным 000.throne-guard.* от Throne и собственный reference-токен pfctl -E. Отслеживает активный физический WAN (Wi-Fi, USB-C, Thunderbolt Ethernet), выдает временный bypass для captive-порталов с автовозвратом и принимает команды только по root-сокету 0600 с проверкой UID через getpeereid.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">CLI и апдейтер · ~2,9 МБ</span>
+          <h3><code>throne-sentinel</code></h3>
+          <p>Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением зависаний Fake-Green), переключает режимы GUI и headless без утечек и обновляет Throne со сверкой SHA-256, проверкой контракта и автоматическим откатом .prev.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Непривилегированный UI · ~3,3 МБ</span>
+          <h3><code>throne-sentinel-tray</code></h3>
+          <p>Нативная иконка меню-бара macOS и встроенный Battle-Card дашборд строго на 127.0.0.1:9097. Каждый запрос к API защищен сессионным токеном из URL-фрагмента, сравнением за постоянное время, проверкой Host и Origin, строгим CSP и чистым DOM без innerHTML.</p>
+        </article>
+        </div>
+      </section>
+
+      <section id="install">
+        <h2>Установка на macOS</h2>
+        <p class="section-intro">Потребуется macOS (Apple Silicon или Intel) и установленный Throne с включенным локальным API на 127.0.0.1:9095. Боевые бэкенды для Linux и Windows пока не готовы.</p>
+        <div class="panel">
+          <div class="tablist" role="tablist" aria-label="Установка на macOS">
+          <button type="button" class="tab-btn" role="tab" id="tab-homebrew" aria-controls="panel-homebrew" aria-selected="true" tabindex="0">Homebrew tap</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false" tabindex="-1">Релизы GitHub</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-source" aria-controls="panel-source" aria-selected="false" tabindex="-1">Сборка из исходников</button>
+          </div>
+        <div class="tab-panel" role="tabpanel" id="panel-homebrew" aria-labelledby="tab-homebrew">
+          <div class="code-block">
+            <div class="code-bar">
+              <span>Homebrew tap</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-homebrew">Копировать</button>
+            </div>
+            <pre><code id="code-install-homebrew">brew tap websanya/tap
+brew install throne-sentinel
+sudo throne-sentinel install --with-headless
+sudo throne-sentinel verify</code></pre>
+          </div>
+          <p class="section-intro">Сборка для Homebrew включает фичу packaged, поэтому команда throne-sentinel self-update не трогает файлы в Cellar, а подсказывает brew upgrade.</p>
+        </div>
+        <div class="tab-panel" role="tabpanel" id="panel-releases" aria-labelledby="tab-releases" hidden>
+          <div class="code-block">
+            <div class="code-bar">
+              <span>Релизы GitHub</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-releases">Копировать</button>
+            </div>
+            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/throne-sentinel-v0.1.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/SHA256SUMS.txt
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+xattr -dr com.apple.quarantine ./throne-sentinel*</code></pre>
+          </div>
+          <p class="section-intro">Автономные архивы пока не подписаны сертификатом Apple Developer ID; после скачивания через браузер снимите карантин один раз.</p>
+        </div>
+        <div class="tab-panel" role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden>
+          <div class="code-block">
+            <div class="code-bar">
+              <span>Сборка из исходников</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-source">Копировать</button>
+            </div>
+            <pre><code id="code-install-source">cargo build --release --workspace --locked
+./packaging/macos/build-bundle.sh
+launchctl bootstrap &quot;gui/$(id -u)&quot; ~/Library/LaunchAgents/local.throne-sentinel.tray.plist
+sudo ~/.local/bin/throne-sentinel install --with-headless</code></pre>
+          </div>
+          <p class="section-intro">Нужен Rust 1.85+ (edition 2024). Логи пишутся в /var/log/throne-sentinel/ и ~/Library/Logs/ThroneSentinel/.</p>
+        </div>
+        </div>
+      </section>
+
+      <section id="cli">
+        <h2>Основные команды и быстрый возврат в прямой интернет</h2>
+        <p class="section-intro">При проблемах с captive-порталом или локальной сетью можно одной командой временно открыть прямой доступ или полностью выгрузить все фоновые службы.</p>
+        <div class="code-block">
+          <div class="code-bar">
+            <span>CLI</span>
+            <button type="button" class="copy-btn" data-copy-target="code-cli">Копировать</button>
+          </div>
+          <pre><code id="code-cli">throne-sentinel status                 # Статус Throne, активный WAN, PF-страж и внешний IP
+throne-sentinel connect best --group 1 # Подключить профиль с минимальным пингом в группе
+throne-sentinel test --kind deep       # Проверка Anti-TSPU без разрыва туннеля (пинг + IP + скорость)
+throne-sentinel bypass 5               # Пауза стража на 5 минут с автовозвратом в fail-closed
+throne-sentinel mode gui               # Переход обратно в оконный Throne.app без утечек
+sudo throne-sentinel stop              # Выгрузить оба демона и сбросить PF (0 служб в фоне)
+sudo throne-sentinel uninstall         # Чистое удаление демонов, агента, бандла и якорей PF</code></pre>
+        </div>
+      </section>
+
+      <section id="coexistence">
+        <h2>Совместимость с корпоративным VPN и слоевой конфиг</h2>
+        <p class="section-intro">Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml. Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон throne-sentineld пользовательские оверлеи никогда не читает.</p>
+        <div class="code-block">
+          <div class="code-bar">
+            <span>config.toml</span>
+            <button type="button" class="copy-btn" data-copy-target="code-coex">Копировать</button>
+          </div>
+          <pre><code id="code-coex">[throne]
+default_group = 1
+egress_endpoints = [
+  &quot;https://1.1.1.1/cdn-cgi/trace&quot;,
+  &quot;https://api.ipify.org?format=json&quot;,
+]
+
+[firewall]
+interface = &quot;auto&quot;
+allow_cidrs = [&quot;10.20.0.0/16&quot;]
+
+[firewall.coexistence]
+allow_interfaces = [&quot;wg0&quot;]
+dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh&quot;</code></pre>
+        </div>
+        <p class="section-intro">Файлы и хуки coexistence должны быть обычными файлами (не симлинками) во владении root:wheel без прав записи для группы и остальных. Скрипт запускается без шелла с таймаутом 3 секунды и лимитом вывода 64 КиБ, а правила проходят валидацию через pfctl -nv до загрузки.</p>
+      </section>
+
+      <section id="roadmap">
+        <h2>Поддержка платформ и план до v1.0.0</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Версия</th>
+                <th scope="col">Платформа и состав</th>
+                <th scope="col">Статус</th>
+              </tr>
+            </thead>
+            <tbody>
+            <tr>
+              <th scope="row"><code>v0.1.0</code></th>
+              <td>macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI</td>
+              <td>Выпущена</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>v0.2.0</code></th>
+              <td>macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap</td>
+              <td>В main</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>v0.3.0</code></th>
+              <td>Linux: таблица nftables throne_sentinel, юниты systemd, повышение прав через polkit, пакеты .deb и .rpm</td>
+              <td>В планах</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>v0.4.0</code></th>
+              <td>Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop</td>
+              <td>В планах</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>v1.0.0</code></th>
+              <td>Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС</td>
+              <td>В планах</td>
+            </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="non-goals">
+        <h2>Чего проект намеренно не делает</h2>
+        <div class="panel">
+          <ul class="plain-list">
+          <li>Нет автоматического переключения между VPN-профилями. Смена узла выполняется только вручную через CLI, меню-бар или дашборд, чтобы трафик незаметно не ушел в другую юрисдикцию.</li>
+          <li>Нет записи в базу профилей или маршрутизацию Throne. Sentinel использует Throne как источник истины и общается только через Throne API v1.</li>
+          <li>Нет неавторизованного канала управления. Bypass, lock, смена режима, остановка служб, удаление и обновление бинарников требуют root или подтверждения администратора macOS.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="faq">
+        <h2>Частые вопросы</h2>
+        <div class="faq-list">
+        <details>
+          <summary>Зачем нужен отдельный страж, если в Throne уже есть встроенный kill switch?</summary>
+          <p>Штатный якорь 000.throne-guard.* работает, пока запущен сам Throne. Если процесс упадет, перезапустится во время обновления или поднимется позже сетевого стека после сна macOS, трафик может уйти мимо туннеля. throne-sentineld держит якорь 001.throne-sentinel-fallback независимо и удерживает собственный токен pfctl -E.</p>
+        </details>
+        <details>
+          <summary>Что происходит при переключении с Wi-Fi на USB-C Ethernet или док-станцию?</summary>
+          <p>При firewall.interface = auto демон на каждом тике проверяет состояние маршрутов macOS через scutil, route и netstat, отсекает виртуальные utun и loopback и автоматически перезагружает правила под новый физический интерфейс. Во время короткого офлайна при выходе из сна удерживается последний валидный интерфейс, чтобы PF оставался закрытым.</p>
+        </details>
+        <details>
+          <summary>Можно ли вернуться обратно к обычному оконному Throne.app?</summary>
+          <p>Да. Выполните throne-sentinel mode gui или нажмите «Switch to Throne GUI» в меню-баре. Sentinel остановит фоновый LaunchDaemon, не снимая резервный PF-якорь, откроет десктопный Throne.app в пользовательской сессии и восстановит активный профиль без окна утечки.</p>
+        </details>
+        <details>
+          <summary>Как отключить все службы и вернуть обычный прямой интернет?</summary>
+          <p>Выполните sudo throne-sentinel stop, чтобы выгрузить оба демона и очистить PF (в фоне не останется ни одной службы), либо sudo throne-sentinel unlock-direct для бессрочного прямого режима без удаления. Полностью убрать демоны, LaunchAgent, бандл и правила PF можно командой sudo throne-sentinel uninstall.</p>
+        </details>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Александр Гончаров (websanya). Статический HTML, локальные шрифты, лицензия MIT, без трекеров.</span>
+      <div class="footer-links">
+          <a href="https://github.com/websanya/throne-sentinel">GitHub</a>
+          <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md">Архитектура</a>
+          <a href="https://github.com/websanya/throne-sentinel/blob/main/SECURITY.ru.md">Безопасность</a>
+          <a href="../llms.txt">llms.txt</a>
+          <a href="index.md">Markdown</a>
+          <a href="https://websanya.github.io/ru/">Каталог OSS</a>
+          <a href="https://websanya.ru/">websanya.ru</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../app.js" defer></script>
+</body>
+</html>

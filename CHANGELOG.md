@@ -4,6 +4,18 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Dynamic macOS WAN interface tracking (`firewall.interface = "auto"`) via `scutil`, `route`, and `netstat` with virtual tunnel filtering, automatic PF anchor reload on Wi-Fi / USB-C / Thunderbolt Ethernet switches, fail-closed sleep/wake caching, and `active_interface` reporting in CLI, menu bar, and dashboard.
+- Post-upgrade Throne compatibility contract check inside `update-throne` (`capabilities.headless`, active tunnel recovery, `kill_switch == "armed"`, `000.throne-guard.*` PF anchor, and live egress) with automatic `.prev` rollback on regression.
+- Layered TOML configuration loading (`~/.config/throne-sentinel/config.toml` deep-merged over system config for unprivileged CLI and tray) with strict root daemon isolation (`SentinelConfig::load_for_daemon`).
+- Configurable `throne.default_group` (default `1`) and `--group` CLI flag for `connect best` and `test`, wired across CLI, menu bar, and dashboard.
+- Dynamic `inbound` proxy address resolution from `/v1/status` and ordered HTTPS `throne.egress_endpoints` fallback probing (Cloudflare trace and JSON IP responses).
+- Prebuilt `--features packaged` Homebrew macOS release tarballs (`*-brew.tar.gz`) and deterministic formula renderer (`scripts/render-homebrew-formula.py`) in the release workflow.
+- Bilingual `ARCHITECTURE.md` / `ARCHITECTURE.ru.md` documentation and static EN/RU GitHub Pages landing site (`site/`, `scripts/build-site.py`, `llms.txt`, Markdown mirrors, JSON-LD).
+
 ## [0.1.0] - 2026-12-09
 
 Initial macOS Public Beta release.

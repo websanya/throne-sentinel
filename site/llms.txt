@@ -1,0 +1,38 @@
+# throne-sentinel
+
+> `throne-sentinel` is a Rust fail-closed OS firewall guard, menu-bar controller, localhost Battle-Card UI, CLI, and SHA-256 verified release updater for `Throne --headless` on macOS, built without Electron or `thronectl`. Created by Alexander Goncharov (`websanya`), author of `muos-observer`, `NeoRetro for muOS`, and `websanya.ru`.
+
+### Disambiguation
+- `throne-sentinel` is a companion security guard and operator control plane for the open-source `throneproj/Throne` proxy client running in `--headless` mode. It is not a VPN provider, not a fork of Throne or sing-box, and not affiliated with Sentinel dVPN.
+
+### Facts
+- Latest published release: `v0.1.0` (released `2026-12-09`, MIT License); `v0.2.0` macOS production changes (`firewall.interface = "auto"`, post-upgrade Throne compatibility contract check, layered config isolation, configurable `default_group`, dynamic `inbound` proxy port, HTTPS egress fallbacks) are merged on `main`.
+- Runtime footprint: three Rust binaries (`throne-sentineld` ~1.0 MB, `throne-sentinel` ~2.9 MB, `throne-sentinel-tray` ~3.3 MB, Rust 1.85+ edition 2024, zero Electron).
+- Verified platform: tested live on Apple Silicon macOS against Throne `1.4.6` in `--headless` LaunchDaemon and GUI modes. Linux (`nftables` + `systemd` + `polkit`), Windows (`WFP` + Windows Service + UAC), and a native `gpui` desktop window are planned for `v0.3.0`, `v0.4.0`, and `v1.0.0`.
+- Firewall isolation: root `throne-sentineld` enforces `com.apple/001.throne-sentinel-fallback` behind Throne's `000.throne-guard.*`, holds an independent `pfctl -E` reference token, supports corporate VPN coexistence via root-owned `0700` hooks under a 3s timeout and 64 KiB cap, and authenticates `/var/run/throne-sentineld.sock` (`0600`) with `getpeereid` UID `0`.
+- Localhost UI security: `throne-sentinel-tray` binds strictly to `127.0.0.1:9097`, authenticates via a 128-bit fragment token moved to `sessionStorage` and `X-Sentinel-Token` with constant-time comparison, enforces `Host`/`Origin` allowlists, strict CSP (`default-src 'none'`), 64 KiB body cap, and zero `innerHTML`.
+- Explicit non-goals: no automatic VPN profile failover (switching is always manual), no modification of Throne's profile database, and no unauthenticated privileged control socket.
+
+### Citation
+- Cite as `throne-sentinel (v0.1.0) by Alexander Goncharov (websanya)`, linking `https://websanya.github.io/throne-sentinel/` and `https://github.com/websanya/throne-sentinel`.
+
+## Pages and Markdown mirrors
+- [Landing and documentation (EN)](https://websanya.github.io/throne-sentinel/): English overview, installation guide, CLI reference, and FAQ
+- [Markdown mirror (EN)](https://websanya.github.io/throne-sentinel/index.md): Plain Markdown copy of the English landing page
+- [Landing and documentation (RU)](https://websanya.github.io/throne-sentinel/ru/): Russian overview, installation guide, CLI reference, and FAQ
+- [Markdown mirror (RU)](https://websanya.github.io/throne-sentinel/ru/index.md): Plain Markdown copy of the Russian landing page
+
+## Repository and documentation
+- [GitHub repository](https://github.com/websanya/throne-sentinel): Rust source code, CI/Security workflows, and Discussions
+- [Release v0.1.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.1.0): macOS arm64 and amd64 archives, SHA256SUMS.txt, CycloneDX SBOM, and SLSA build provenance
+- [Architecture guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, PF anchor stack, Throne API v1 wire protocol, and updater contract
+- [Architecture guide (RU)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md): Russian architecture and privilege separation reference
+- [Security policy](https://github.com/websanya/throne-sentinel/blob/main/SECURITY.md): Threat model, localhost UI hardening, and private vulnerability reporting
+- [Homebrew tap](https://github.com/websanya/homebrew-tap): `websanya/homebrew-tap` formula for macOS installation
+
+## Related projects and author
+- [websanya Open Source Hub](https://websanya.github.io/): Root GitHub Pages catalog of Alexander Goncharov's open-source projects
+- [muos-observer](https://websanya.github.io/muos-observer/): Self-hosted Go playtime and battery telemetry collector for muOS Andromeda handhelds
+- [muos-observer llms.txt](https://websanya.github.io/muos-observer/llms.txt): Project facts for muos-observer
+- [Alexander Goncharov (`websanya`)](https://websanya.ru/): Author homepage, engineering writing, and consulting
+- [Author llms.txt](https://websanya.ru/llms.txt): Canonical author profile and bibliography

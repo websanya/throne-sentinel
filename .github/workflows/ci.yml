@@ -38,14 +38,23 @@ jobs:
           bash -n packaging/macos/build-bundle.sh
           shellcheck -S warning packaging/macos/build-bundle.sh
 
-      - name: Validate Battle-Card JS syntax & forbid innerHTML
+      - name: Validate JS syntax, forbid innerHTML & verify static site parity
         run: |
           make js-check
+          make site-check
+
+      - name: Validate generated HTML5 with Nu HTML Checker (vnu)
+        run: |
+          docker run --rm -v "${PWD}/site:/site:ro" \
+            ghcr.io/validator/validator@sha256:2dd4135ca29ec0ebf40d8cc34041214f43a516396384283ea92c98e67a3cd5e2 \
+            java -jar /vnu.jar --errors-only --skip-non-html /site
 
       - name: Verify strict CSP header & secret hygiene
         run: |
           grep -q "Content-Security-Policy" crates/sentinel-tray/src/dashboard.rs
           grep -q "default-src 'none'" crates/sentinel-tray/src/dashboard.rs
+          grep -q "Content-Security-Policy" site/index.html
+          grep -q "Content-Security-Policy" site/ru/index.html
           make secrets
 
   rust:
