@@ -1,6 +1,6 @@
 # throne-sentinel
 
-[English](README.md) | [Русский](README.ru.md)
+[English](README.md) | [Русский](README.ru.md) | [Website & Docs](https://websanya.github.io/throne-sentinel/)
 
 [![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
 [![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
@@ -8,7 +8,7 @@
 
 Fail-closed OS firewall guard, menu-bar controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
 
-Built in Rust with no Electron runtime and no `thronectl` dependency. Public Beta (`v0.1.0`) targets macOS (tested on Apple Silicon against Throne 1.4.6). Linux (`nftables` + `systemd`), Windows (`WFP` + Windows Service), and a native `gpui` desktop UI are planned before `v1.0.0`.
+Built in Rust with no Electron runtime and no `thronectl` dependency. Currently ships for macOS (tested on Apple Silicon against Throne 1.4.6). Linux (`nftables` + `systemd`), Windows (`WFP` + Windows Service), and a native `gpui` desktop UI are planned before `v1.0.0`.
 
 ## Why this exists
 
@@ -39,16 +39,19 @@ flowchart LR
     THRONE -->|000.throne-guard.*| PF
 ```
 
-`throne-sentineld` pairs with Throne's native `000.throne-guard.*` anchor: Throne passes its own tunnel and upstream server packets at priority `000`, while `com.apple/001.throne-sentinel-fallback` blocks everything else on the WAN interface except LAN, DHCP, and configured coexistence routes. If Throne dies, `001.throne-sentinel-fallback` stays armed until Throne recovers or you run `bypass`, `direct`, `unlock-direct`, or `stop`.
+`throne-sentineld` pairs with Throne's native `000.throne-guard.*` anchor: Throne passes its own tunnel and upstream server packets at priority `000`, while `com.apple/001.throne-sentinel-fallback` blocks everything else on the active WAN interface except LAN, DHCP, and configured coexistence routes. With `firewall.interface = "auto"`, the daemon tracks Wi-Fi, USB-C, and Thunderbolt Ethernet switches dynamically while staying fail closed across sleep/wake transitions. If Throne dies, `001.throne-sentinel-fallback` stays armed until Throne recovers or you run `bypass`, `direct`, `unlock-direct`, or `stop`.
+
+For the full privilege boundary diagram, wire protocol, PF anchor order, and updater contract, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Platform status and roadmap to v1.0.0
 
 | Version | Scope | Status |
 |---|---|---|
-| `v0.1.0` | macOS (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Current (Public Beta) |
-| `v0.2.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit`) | Planned |
-| `v0.3.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC) | Planned |
-| `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, full 3-OS release parity | Planned |
+| `v0.1.0` | macOS Public Beta (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Released |
+| `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | In progress on `main` |
+| `v0.3.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit` + `.deb`/`.rpm`) | Planned |
+| `v0.4.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC + WinGet/Scoop) | Planned |
+| `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, signed installers, full 3-OS release parity | Planned |
 
 ## Explicit non-goals
 
@@ -128,9 +131,9 @@ Pass `--purge-config` to `uninstall` if you also want to delete `/Library/Applic
 throne-sentinel status                  # Throne + guard + live egress summary (--json supported)
 throne-sentinel profiles                # List profiles with active marker and latency
 throne-sentinel routes                  # List Throne routing profiles
-throne-sentinel connect <id|name|best>  # Switch by ID, exact name, substring, 'last', or 'best'
+throne-sentinel connect <id|name|best>  # Switch by ID, name, substring, 'last', or 'best' (--group N)
 throne-sentinel disconnect              # Disconnect active VPN profile
-throne-sentinel test --kind deep        # Non-disruptive Anti-TSPU check (latency + IP + speed)
+throne-sentinel test --kind deep        # Non-disruptive Anti-TSPU check (--group N; latency + IP + speed)
 throne-sentinel ip                      # Check egress IP, country, colo, and RTT
 throne-sentinel logs 40                 # Print last 40 Throne core log lines
 throne-sentinel diag --copy             # Print and copy diagnostic bundle to clipboard
@@ -148,7 +151,13 @@ throne-sentinel uninstall               # Clean removal of daemons, agent, bundl
 
 ## Configuration and corporate VPN coexistence
 
-Copy [config.example.toml](config.example.toml) to `/Library/Application Support/Throne Sentinel/config.toml` (system-wide) or `~/.config/throne-sentinel/config.toml` (user override).
+Copy [config.example.toml](config.example.toml) to `/Library/Application Support/Throne Sentinel/config.toml` (system config). Unprivileged CLI and tray invocations also deep-merge `~/.config/throne-sentinel/config.toml` over the system file so you can override `throne.default_group`, `throne.egress_endpoints`, or `sentinel.dashboard_addr` without repeating system settings. Root `throne-sentineld` reads only the system config (or explicit `--config`) and ignores user overlays.
+
+Key macOS settings:
+
+- `firewall.interface = "auto"` tracks the primary physical WAN interface (Wi-Fi, USB-C, or Thunderbolt Ethernet) via `scutil`, `route`, and `netstat`, ignoring `utun*` and `lo*` interfaces, and caches the last valid interface during brief offline sleep/wake transitions. Set an explicit name such as `"en0"` if you want static pinning.
+- `throne.default_group` sets the default profile group for `connect best`, latency tests, and Anti-TSPU deep tests (overridable per command with `--group`).
+- `throne.egress_endpoints` defines the ordered HTTPS fallback chain (Cloudflare trace and JSON IP endpoints). Live `inbound` host/port reported by Throne `/v1/status` takes precedence over static `throne.proxy_addr`.
 
 If you run a corporate or split-tunnel VPN (Check Point, Cisco AnyConnect, GlobalProtect, WireGuard, Tailscale) alongside Throne, configure `[firewall]` and `[firewall.coexistence]` so its traffic is evaluated in `com.apple/000.throne-sentinel-coexistence` before the fallback drop anchor:
 

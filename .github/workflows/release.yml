@@ -46,7 +46,7 @@ jobs:
       - name: Build release binaries (${{ matrix.target }})
         run: cargo build --release --workspace --locked --target "${{ matrix.target }}"
 
-      - name: Package zip archive & smoke-test binaries
+      - name: Package standalone zip & Homebrew packaged tarball
         env:
           TARGET: ${{ matrix.target }}
           ARCH: ${{ matrix.arch }}
@@ -72,11 +72,29 @@ jobs:
           rm -rf "$STAGE"
           ls -lh "dist/${ARCHIVE}"
 
-      - name: Upload release zip artifact
+          # Build Homebrew packaged archive (--features packaged disables in-place self-update)
+          cargo build --release -p sentinel-cli --features packaged --locked --target "${TARGET}"
+          BREW_STAGE="dist/brew-${ARCH}"
+          BREW_ARCHIVE="throne-sentinel-${TAG}-macos-${ARCH}-brew.tar.gz"
+          mkdir -p "$BREW_STAGE"
+          cp "${BIN_DIR}/throne-sentinel" "${BIN_DIR}/throne-sentineld" "${BIN_DIR}/throne-sentinel-tray" "$BREW_STAGE/"
+          chmod 755 "$BREW_STAGE/throne-sentinel" "$BREW_STAGE/throne-sentineld" "$BREW_STAGE/throne-sentinel-tray"
+          cp config.example.toml LICENSE README.md "$BREW_STAGE/"
+
+          "$BREW_STAGE/throne-sentinel" --version
+          "$BREW_STAGE/throne-sentineld" --print-rules | head -n 5
+
+          tar -C "$BREW_STAGE" -czf "dist/${BREW_ARCHIVE}" .
+          rm -rf "$BREW_STAGE"
+          ls -lh "dist/${BREW_ARCHIVE}"
+
+      - name: Upload release archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos-${{ matrix.arch }}
-          path: dist/throne-sentinel-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip
+          path: |
+            dist/throne-sentinel-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip
+            dist/throne-sentinel-${{ github.ref_name }}-macos-${{ matrix.arch }}-brew.tar.gz
           retention-days: 7
 
   publish:
@@ -125,11 +143,35 @@ jobs:
             cat SHA256SUMS.txt
           )
 
+      - name: Render updated Homebrew tap formula
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/render-homebrew-formula.py \
+            --version "${TAG#v}" \
+            --sha256sums dist/SHA256SUMS.txt \
+            --output dist/throne-sentinel.rb
+          {
+            echo "### Updated Homebrew Tap Formula (\`websanya/homebrew-tap\`)"
+            echo '```ruby'
+            cat dist/throne-sentinel.rb
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload rendered Homebrew formula artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-formula-${{ github.ref_name }}
+          path: dist/throne-sentinel.rb
+          retention-days: 30
+
       - name: Attest release artifacts (SLSA Build Provenance)
         if: github.event.repository.private == false
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*
+          subject-path: |
+            dist/throne-sentinel-*
+            dist/SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
@@ -143,13 +185,17 @@ jobs:
           ' CHANGELOG.md > /tmp/release-notes.md
           if [ -s /tmp/release-notes.md ]; then
             gh release create "${GITHUB_REF_NAME}" \
-              dist/throne-sentinel-* \
+              dist/throne-sentinel-*.zip \
+              dist/throne-sentinel-*-brew.tar.gz \
+              dist/throne-sentinel-*.sbom.cdx.json \
               dist/SHA256SUMS.txt \
               --title "Throne Sentinel ${GITHUB_REF_NAME}" \
               --notes-file /tmp/release-notes.md
           else
             gh release create "${GITHUB_REF_NAME}" \
-              dist/throne-sentinel-* \
+              dist/throne-sentinel-*.zip \
+              dist/throne-sentinel-*-brew.tar.gz \
+              dist/throne-sentinel-*.sbom.cdx.json \
               dist/SHA256SUMS.txt \
               --title "Throne Sentinel ${GITHUB_REF_NAME}" \
               --generate-notes

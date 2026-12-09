@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test js-check shell-check secrets build check
+.PHONY: help fmt lint test js-check shell-check site-check secrets build check
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -15,9 +15,15 @@ lint: ## Run strict clippy lints across all targets and features
 test: ## Run full workspace test suite with locked dependencies
 	cargo test --workspace --all-targets --locked
 
-js-check: ## Validate dashboard JS syntax and enforce zero innerHTML
+js-check: ## Validate dashboard & landing JS syntax and enforce zero innerHTML
 	node --check crates/sentinel-tray/src/dashboard.js
-	@! grep -rnE '(innerHTML|outerHTML)' crates/sentinel-tray/src/dashboard.js crates/sentinel-tray/src/dashboard.html
+	node --check site/app.js
+	node --check site/theme-init.js
+	@! grep -rnE '(innerHTML|outerHTML)' crates/sentinel-tray/src/dashboard.js crates/sentinel-tray/src/dashboard.html site/app.js site/theme-init.js
+
+site-check: ## Verify generated static site parity and Homebrew formula renderer
+	python3 scripts/build-site.py --check
+	python3 scripts/render-homebrew-formula.py --self-test
 
 shell-check: ## Validate macOS packaging shell script
 	bash -n packaging/macos/build-bundle.sh
@@ -30,4 +36,4 @@ secrets: ## Run secret pattern hygiene check on tracked files
 build: ## Build release binaries for workspace
 	cargo build --release --workspace --locked
 
-check: fmt lint test js-check shell-check secrets ## Run all local CI checks
+check: fmt lint test js-check site-check shell-check secrets ## Run all local CI checks

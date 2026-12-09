@@ -1,6 +1,6 @@
 # throne-sentinel
 
-[English](README.md) | [Русский](README.ru.md)
+[English](README.md) | [Русский](README.ru.md) | [Сайт и документация](https://websanya.github.io/throne-sentinel/ru/)
 
 [![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
 [![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
@@ -8,7 +8,7 @@
 
 Fail-closed системный файрвол-страж, контроллер в меню-баре, локальный Battle-Card интерфейс, CLI и апдейтер релизов для `Throne --headless`.
 
-Написан на Rust без Electron и без зависимости от `thronectl`. Публичная бета (`v0.1.0`) поддерживает macOS (проверено на Apple Silicon с Throne 1.4.6). Поддержка Linux (`nftables` и `systemd`), Windows (`WFP` и Windows Service) и нативный интерфейс на `gpui` запланированы до `v1.0.0`.
+Написан на Rust без Electron и без зависимости от `thronectl`. Сейчас работает на macOS (проверено на Apple Silicon с Throne 1.4.6). Поддержка Linux (`nftables` и `systemd`), Windows (`WFP` и Windows Service) и нативный интерфейс на `gpui` запланированы до `v1.0.0`.
 
 ## Зачем нужен этот инструмент
 
@@ -39,16 +39,19 @@ flowchart LR
     THRONE -->|000.throne-guard.*| PF
 ```
 
-`throne-sentineld` работает в паре со встроенным якорем Throne `000.throne-guard.*`. Throne пропускает пакеты своего туннеля и до серверов прокси на приоритете `000`, а `com.apple/001.throne-sentinel-fallback` режет весь остальной исходящий трафик на WAN-интерфейсе, кроме локальной сети, DHCP и явно заданных правил coexistence. Если процесс Throne упадет, `001.throne-sentinel-fallback` останется активным до восстановления Throne или до ручной команды `bypass`, `direct`, `unlock-direct` либо `stop`.
+`throne-sentineld` работает в паре со встроенным якорем Throne `000.throne-guard.*`. Throne пропускает пакеты своего туннеля и до серверов прокси на приоритете `000`, а `com.apple/001.throne-sentinel-fallback` режет весь остальной исходящий трафик на активном WAN-интерфейсе, кроме локальной сети, DHCP и явно заданных правил coexistence. При `firewall.interface = "auto"` демон сам отслеживает переключение Wi-Fi, USB-C и Thunderbolt Ethernet и сохраняет fail-closed режим при выходе из сна. Если процесс Throne упадет, `001.throne-sentinel-fallback` останется активным до восстановления Throne или до ручной команды `bypass`, `direct`, `unlock-direct` либо `stop`.
+
+Подробная схема границ привилегий, протокола, порядка якорей PF и контракта обновлений вынесена в [docs/ARCHITECTURE.ru.md](docs/ARCHITECTURE.ru.md).
 
 ## Поддержка платформ и план до v1.0.0
 
 | Версия | Состав | Статус |
 |---|---|---|
-| `v0.1.0` | macOS (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Текущая (Public Beta) |
-| `v0.2.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`) | В планах |
-| `v0.3.0` | Windows (Windows Filtering Platform, Windows Service, UAC) | В планах |
-| `v1.0.0` | Нативный десктопный интерфейс на `gpui` вместо временного локального веб-UI, паритет по трем ОС | В планах |
+| `v0.1.0` | macOS Public Beta (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Выпущена |
+| `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | В `main` (подготовка релиза) |
+| `v0.3.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`, пакеты `.deb`/`.rpm`) | В планах |
+| `v0.4.0` | Windows (Windows Filtering Platform, Windows Service, UAC, WinGet/Scoop) | В планах |
+| `v1.0.0` | Нативный десктопный интерфейс на `gpui` вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |
 
 ## Чего инструмент намеренно не делает
 
@@ -128,9 +131,9 @@ sudo throne-sentinel uninstall       # Полностью удалить дем�
 throne-sentinel status                  # Сводка Throne, стража и egress (поддерживает --json)
 throne-sentinel profiles                # Список профилей с активным маркером и пингом
 throne-sentinel routes                  # Список профилей маршрутизации Throne
-throne-sentinel connect <id|name|best>  # Подключение по ID, имени, подстроке, 'last' или 'best'
+throne-sentinel connect <id|name|best>  # Подключение по ID, имени, подстроке, 'last' или 'best' (--group N)
 throne-sentinel disconnect              # Отключить активный VPN-профиль
-throne-sentinel test --kind deep        # Проверка Anti-TSPU без разрыва туннеля (ping + IP + speed)
+throne-sentinel test --kind deep        # Проверка Anti-TSPU без разрыва туннеля (--group N; ping + IP + speed)
 throne-sentinel ip                      # Внешний IP, страна, дата-центр и задержка
 throne-sentinel logs 40                 # Последние 40 строк лога ядра Throne
 throne-sentinel diag --copy             # Вывести и скопировать диагностику в буфер обмена
@@ -148,7 +151,13 @@ throne-sentinel uninstall               # Чистое удаление демо
 
 ## Конфигурация и совместимость с корпоративным VPN
 
-Скопируйте [config.example.toml](config.example.toml) в `/Library/Application Support/Throne Sentinel/config.toml` (системный путь) или `~/.config/throne-sentinel/config.toml` (пользовательское переопределение).
+Скопируйте [config.example.toml](config.example.toml) в `/Library/Application Support/Throne Sentinel/config.toml` (системный конфиг). Непривилегированные CLI и трей дополнительно подгружают поверх него `~/.config/throne-sentinel/config.toml`, переопределяя только указанные ключи (`throne.default_group`, `throne.egress_endpoints`, `sentinel.dashboard_addr`) без дублирования системных параметров. Root-демон `throne-sentineld` читает строго системный конфиг (или явный `--config`) и игнорирует пользовательские оверлеи.
+
+Основные параметры для macOS:
+
+- `firewall.interface = "auto"` автоматически определяет активный физический WAN (Wi-Fi, USB-C, Thunderbolt Ethernet) через `scutil`, `route` и `netstat`, отсекая `utun*` и `lo*`, и удерживает последний валидный интерфейс во время коротких офлайн-переходов и выхода из сна. При необходимости можно задать интерфейс явно, например `"en0"`.
+- `throne.default_group` задает группу профилей по умолчанию для `connect best`, замеров пинга и Deep Test (переопределяется флагом `--group`).
+- `throne.egress_endpoints` задает цепочку HTTPS-эндпоинтов для проверки внешнего IP (Cloudflare trace и JSON). Живой `inbound` адрес и порт из Throne `/v1/status` имеют приоритет над статическим `throne.proxy_addr`.
 
 Если рядом с Throne работает корпоративный или split-tunnel VPN (Check Point, Cisco AnyConnect, GlobalProtect, WireGuard, Tailscale), настройте секции `[firewall]` и `[firewall.coexistence]`. Правила из этих секций загружаются в якорь `com.apple/000.throne-sentinel-coexistence` до блокирующего правила:
 
