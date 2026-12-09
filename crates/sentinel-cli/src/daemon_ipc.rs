@@ -10,7 +10,12 @@ use std::time::Duration;
 #[cfg(unix)]
 pub fn is_root() -> bool {
     // Avoid libc dependency: check `id -u`
-    Command::new("/usr/bin/id")
+    let id_bin = if std::path::Path::new("/usr/bin/id").is_file() {
+        "/usr/bin/id"
+    } else {
+        "id"
+    };
+    Command::new(id_bin)
         .arg("-u")
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
@@ -108,23 +113,43 @@ pub fn invoke_elevated_self(args: &[String], gui_auth: bool) -> Result<String> {
 
     #[cfg(target_os = "linux")]
     if gui_auth {
-        let out = Command::new("pkexec")
+        for a in args {
+            if a.contains('\0') {
+                bail!("refusing argument containing NUL byte");
+            }
+        }
+        let pkexec_bin = if std::path::Path::new("/usr/bin/pkexec").is_file() {
+            "/usr/bin/pkexec"
+        } else {
+            "pkexec"
+        };
+        let out = Command::new(pkexec_bin)
             .arg(&exe_str)
             .args(args)
             .output()
-            .context("run pkexec")?;
+            .with_context(|| {
+                format!("run {pkexec_bin} (install polkit or re-run without --gui-auth via sudo)")
+            })?;
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
         }
-        bail!(
-            "pkexec failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!("polkit privilege prompt cancelled or failed: {stderr}");
     }
 
     #[cfg(unix)]
     {
-        let status = Command::new("/usr/bin/sudo")
+        for a in args {
+            if a.contains('\0') {
+                bail!("refusing argument containing NUL byte");
+            }
+        }
+        let sudo_bin = if std::path::Path::new("/usr/bin/sudo").is_file() {
+            "/usr/bin/sudo"
+        } else {
+            "sudo"
+        };
+        let status = Command::new(sudo_bin)
             .arg(&exe_str)
             .args(args)
             .status()

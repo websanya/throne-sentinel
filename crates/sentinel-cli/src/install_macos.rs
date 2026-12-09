@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
 #[cfg(target_os = "macos")]
 use crate::daemon_ipc::is_root;
 #[cfg(target_os = "macos")]

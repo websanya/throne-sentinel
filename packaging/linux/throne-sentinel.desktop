@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Throne Sentinel
+GenericName=VPN Guard Tray
+Comment=Fail-closed guard controller and diagnostics for Throne
+Exec=/usr/bin/throne-sentinel-tray
+Terminal=false
+Categories=Network;Security;Utility;
+StartupNotify=false

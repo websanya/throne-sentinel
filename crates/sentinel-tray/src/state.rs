@@ -194,6 +194,8 @@ pub fn find_cli_binary() -> Option<PathBuf> {
     let sys_candidates = [
         PathBuf::from("/Library/Application Support/Throne Sentinel/bin/throne-sentinel"),
         PathBuf::from("/opt/homebrew/bin/throne-sentinel"),
+        PathBuf::from("/usr/local/lib/throne-sentinel/bin/throne-sentinel"),
+        PathBuf::from("/usr/bin/throne-sentinel"),
         PathBuf::from("/usr/local/bin/throne-sentinel"),
     ];
     if let Some(found) = sys_candidates.into_iter().find(|p| p.is_file()) {
@@ -231,7 +233,23 @@ pub fn notify_os(title: &str, body: &str) {
             .args(["-e", &script])
             .output();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let notify_bin = if std::path::Path::new("/usr/bin/notify-send").is_file() {
+            "/usr/bin/notify-send"
+        } else {
+            "notify-send"
+        };
+        let sent = Command::new(notify_bin)
+            .args(["--app-name=Throne Sentinel", "--", title, body])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !sent {
+            eprintln!("[notify] {title}: {body}");
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         eprintln!("[notify] {title}: {body}");
     }
@@ -280,7 +298,7 @@ pub fn build_diagnostics_text(cfg: &SentinelConfig, snap: &AppSnapshot) -> Strin
             .map(|i| format!(" | wan={i}"))
             .unwrap_or_default();
         out.push(format!(
-            "Guard: {}{wan_part} | fallback_pf={} | native_guard={:?} | bypass_rem={:?}s",
+            "Guard: {}{wan_part} | fallback={} | native_guard={:?} | bypass_rem={:?}s",
             ds.backend,
             ds.fallback_active,
             ds.native_guard,

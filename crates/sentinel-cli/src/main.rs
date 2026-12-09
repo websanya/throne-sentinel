@@ -1,4 +1,5 @@
 mod daemon_ipc;
+mod install_linux;
 mod install_macos;
 mod updater_cmd;
 
@@ -292,7 +293,7 @@ fn format_status_human(
                 .map(|i| format!(" | wan={i}"))
                 .unwrap_or_default();
             lines.push(format!(
-                "Guard:       {}{wan_part} | fallback_pf={} | native_guard={:?} | age={}s",
+                "Guard:       {}{wan_part} | fallback={} | native_guard={:?} | age={}s",
                 ds.backend, ds.fallback_active, ds.native_guard, age
             ));
             lines.push(format!("Mode:        {bypass_str}"));
@@ -706,17 +707,38 @@ fn main() -> Result<()> {
             updater_cmd::run_self_update(&eff_cfg, yes, gui_auth, cli.config.as_deref())?;
         }
         Commands::Install { with_headless, yes } => {
-            install_macos::run_install(&cfg, with_headless, yes)?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_install(&cfg, with_headless, yes)?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_install(&cfg, with_headless, yes)?;
+            }
         }
         Commands::Verify => {
             install_macos::run_verify(&cfg)?;
         }
         Commands::Rollback => {
-            install_macos::run_rollback(&cfg)?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_rollback(&cfg)?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_rollback(&cfg)?;
+            }
         }
         Commands::UnlockDirect { gui_auth, user } => {
             let eff_cfg = apply_user_override(&cfg, user)?;
-            install_macos::run_unlock_direct(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_unlock_direct(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_unlock_direct(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
         }
         Commands::Mode {
             target,
@@ -724,15 +746,36 @@ fn main() -> Result<()> {
             user,
         } => {
             let eff_cfg = apply_user_override(&cfg, user)?;
-            install_macos::run_switch_mode(&eff_cfg, &target, gui_auth, cli.config.as_deref())?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_switch_mode(&eff_cfg, &target, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_switch_mode(&eff_cfg, &target, gui_auth, cli.config.as_deref())?;
+            }
         }
         Commands::Stop { gui_auth, user } => {
             let eff_cfg = apply_user_override(&cfg, user)?;
-            install_macos::run_stop_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_stop_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_stop_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
         }
         Commands::Start { gui_auth, user } => {
             let eff_cfg = apply_user_override(&cfg, user)?;
-            install_macos::run_start_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_start_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_start_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
         }
         Commands::Uninstall {
             purge_config,
@@ -740,7 +783,24 @@ fn main() -> Result<()> {
             user,
         } => {
             let eff_cfg = apply_user_override(&cfg, user)?;
-            install_macos::run_uninstall(&eff_cfg, purge_config, gui_auth, cli.config.as_deref())?;
+            #[cfg(target_os = "linux")]
+            {
+                install_linux::run_uninstall(
+                    &eff_cfg,
+                    purge_config,
+                    gui_auth,
+                    cli.config.as_deref(),
+                )?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                install_macos::run_uninstall(
+                    &eff_cfg,
+                    purge_config,
+                    gui_auth,
+                    cli.config.as_deref(),
+                )?;
+            }
         }
     }
 

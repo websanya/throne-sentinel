@@ -1,0 +1,24 @@
+[Unit]
+Description=Throne Sentinel Fail-Closed Fallback Firewall Guard
+Documentation=https://github.com/websanya/throne-sentinel
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/throne-sentineld --config /etc/throne-sentinel/config.toml
+Restart=always
+RestartSec=2
+UMask=0022
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/run /var/run /var/log/throne-sentinel
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

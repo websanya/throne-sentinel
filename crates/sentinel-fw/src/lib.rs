@@ -1,5 +1,6 @@
 pub mod linux_nft;
 pub mod macos_pf;
+pub(crate) mod unix_hooks;
 pub mod windows_wfp;
 
 use anyhow::Result;

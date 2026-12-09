@@ -41,7 +41,7 @@ flowchart LR
 
 `throne-sentineld` работает в паре со встроенным якорем Throne `000.throne-guard.*`. Throne пропускает пакеты своего туннеля и до серверов прокси на приоритете `000`, а `com.apple/001.throne-sentinel-fallback` режет весь остальной исходящий трафик на активном WAN-интерфейсе, кроме локальной сети, DHCP и явно заданных правил coexistence. При `firewall.interface = "auto"` демон сам отслеживает переключение Wi-Fi, USB-C и Thunderbolt Ethernet и сохраняет fail-closed режим при выходе из сна. Если процесс Throne упадет, `001.throne-sentinel-fallback` останется активным до восстановления Throne или до ручной команды `bypass`, `direct`, `unlock-direct` либо `stop`.
 
-Подробная схема границ привилегий, протокола, порядка якорей PF и контракта обновлений вынесена в [docs/ARCHITECTURE.ru.md](docs/ARCHITECTURE.ru.md).
+Подробная схема границ привилегий, протокола, порядка якорей PF и контракта обновлений вынесена в [docs/ARCHITECTURE.ru.md](docs/ARCHITECTURE.ru.md). По настройке Linux (`nftables`, `systemd`, `polkit` и `.deb`) есть отдельное руководство [docs/linux-nftables.ru.md](docs/linux-nftables.ru.md).
 
 ## Поддержка платформ и план до v1.0.0
 
@@ -49,7 +49,7 @@ flowchart LR
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Выпущена |
 | `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | Текущая |
-| `v0.3.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`, пакеты `.deb`/`.rpm`) | В планах |
+| `v0.3.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`, пакеты `.deb`/`.rpm`) | В разработке (`main`) |
 | `v0.4.0` | Windows (Windows Filtering Platform, Windows Service, UAC, WinGet/Scoop) | В планах |
 | `v1.0.0` | Нативный десктопный интерфейс на `gpui` вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |
 

@@ -25,9 +25,10 @@ site-check: ## Verify generated static site parity and Homebrew formula renderer
 	python3 scripts/build-site.py --check
 	python3 scripts/render-homebrew-formula.py --self-test
 
-shell-check: ## Validate macOS packaging shell script
+shell-check: ## Validate macOS and Linux packaging shell scripts
 	bash -n packaging/macos/build-bundle.sh
-	@if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning packaging/macos/build-bundle.sh; fi
+	bash -n packaging/linux/build-deb.sh
+	@if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning packaging/macos/build-bundle.sh packaging/linux/build-deb.sh; fi
 
 secrets: ## Run secret pattern hygiene check on tracked files
 	@! grep -rnE '(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' \

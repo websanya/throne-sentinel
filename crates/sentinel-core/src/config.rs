@@ -186,11 +186,11 @@ fn default_control_socket() -> String {
 }
 
 fn default_wan_interface() -> String {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         "auto".to_string()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         "eth0".to_string()
     }
@@ -360,8 +360,16 @@ impl SentinelConfig {
         if !self.throne.api_key_file.trim().is_empty() {
             return expand_tilde(&self.throne.api_key_file);
         }
-        let home =
-            std::env::var("HOME").unwrap_or_else(|_| format!("/Users/{}", self.sentinel.user));
+        let home = std::env::var("HOME").unwrap_or_else(|_| {
+            #[cfg(target_os = "macos")]
+            {
+                format!("/Users/{}", self.sentinel.user)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                format!("/home/{}", self.sentinel.user)
+            }
+        });
         #[cfg(target_os = "macos")]
         {
             let primary = PathBuf::from(&home).join("Library/Preferences/Throne/config/api.key");
@@ -381,7 +389,20 @@ impl SentinelConfig {
         }
         #[cfg(target_os = "linux")]
         {
-            PathBuf::from(home).join(".config/Throne/config/api.key")
+            let primary = PathBuf::from(&home).join(".config/Throne/config/api.key");
+            if primary.exists() {
+                return primary;
+            }
+            if !self.sentinel.user.is_empty() && self.sentinel.user != "root" {
+                let user_path = PathBuf::from(format!(
+                    "/home/{}/.config/Throne/config/api.key",
+                    self.sentinel.user
+                ));
+                if user_path.exists() {
+                    return user_path;
+                }
+            }
+            primary
         }
         #[cfg(target_os = "windows")]
         {
@@ -562,5 +583,8 @@ dashboard_addr = "127.0.0.1:19097"
 
         cfg.throne.egress_endpoints = vec!["https://api.ipify.org?format=json".into()];
         assert!(cfg.validate().is_ok());
+
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        assert_eq!(SentinelConfig::default().firewall.interface, "auto");
     }
 }
