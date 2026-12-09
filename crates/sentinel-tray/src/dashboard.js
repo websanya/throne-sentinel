@@ -94,6 +94,41 @@
     return '-';
   }
 
+  function setActionDisabled(actionName, disabled) {
+    const btns = document.querySelectorAll('button[data-action="' + actionName + '"]');
+    for (const btn of btns) {
+      btn.disabled = Boolean(disabled);
+    }
+  }
+
+  function applyControls(s) {
+    const c = s.controls || {};
+    const auth = s.auth_label || 'Admin';
+    const privTitle = document.getElementById('privTitle');
+    if (privTitle) {
+      privTitle.textContent = 'Privileged Controls · ' + auth;
+    }
+    const directBtn = document.getElementById('directBtn');
+    if (directBtn) {
+      directBtn.textContent = c.daemon_running
+        ? 'Pause Guard & VPN (Direct Mode)'
+        : 'Emergency Unlock to Direct';
+    }
+    setActionDisabled('best', !c.can_connect_best);
+    setActionDisabled('reconnect', !c.can_reconnect);
+    setActionDisabled('disconnect', !c.can_disconnect);
+    setActionDisabled('test_latencies', !c.can_test_profiles);
+    setActionDisabled('deep_test', !c.can_test_profiles);
+    setActionDisabled('bypass', !c.can_pause_bypass);
+    setActionDisabled('unlock_direct', !c.can_pause_direct);
+    setActionDisabled('lock', !c.can_lock);
+    setActionDisabled('mode_gui', !c.can_switch_to_gui);
+    setActionDisabled('mode_headless', !c.can_switch_to_headless);
+    setActionDisabled('restart_throne', !c.can_restart_throne);
+    setActionDisabled('start_daemons', !c.can_start_daemons);
+    setActionDisabled('stop_daemons', !c.can_stop_daemons);
+  }
+
   async function loadState() {
     if (!TOKEN) {
       showToast('Missing session token. Open the dashboard from the Throne Sentinel menu bar.');
@@ -111,8 +146,10 @@
       document.getElementById('sentinelVer').textContent = 'v' + (s.sentinel_version || '');
       const dot = document.getElementById('healthDot');
       dot.className = 'dot ' + (s.health || '');
+      applyControls(s);
 
       // Update banner
+      const auth = s.auth_label || 'Admin';
       const ub = document.getElementById('updateBanner');
       const updateRows = [];
       if (s.throne_update && s.throne_update.update_available) {
@@ -122,7 +159,7 @@
           s.throne_update.latest_version,
           s.throne_update.release_url,
           'update_throne',
-          'Install Throne Update (Admin)'
+          'Install Throne Update · ' + auth
         ));
       }
       if (s.sentinel_update && s.sentinel_update.update_available) {
@@ -132,7 +169,7 @@
           'v' + s.sentinel_update.latest_version,
           s.sentinel_update.release_url,
           'self_update',
-          'Install Sentinel Update'
+          'Install Sentinel Update · ' + auth
         ));
       }
       if (updateRows.length > 0) {
@@ -148,16 +185,21 @@
       if (s.throne) {
         const t = s.throne;
         const ksClass = t.kill_switch === 'armed' ? 'ok' : 'bad';
-        tc.replaceChildren(
-          kvRow('Version', t.version),
+        const modeText = t.capabilities && t.capabilities.headless ? 'Headless' : 'Desktop GUI';
+        const throneRows = [
+          kvRow('Version', t.version + ' (' + modeText + ')'),
           kvRow('State', pill(t.core ? 'ok' : 'bad', t.state)),
           kvRow('Profile', t.profile ? '#' + t.profile.id + ' ' + t.profile.name : 'none'),
           kvRow('TUN / Route', (t.tun ? 'TUN on' : 'TUN off') + (t.route ? ' · ' + t.route.name : '')),
-          kvRow('Kill Switch', pill(ksClass, t.kill_switch))
-        );
+          kvRow('Kill Switch', pill(ksClass, t.kill_switch)),
+        ];
+        if (t.degraded) {
+          throneRows.push(kvRow('Degraded', pill('warn', t.degraded)));
+        }
+        tc.replaceChildren(...throneRows);
       } else {
         tc.replaceChildren(
-          kvRow('Status', pill('bad', 'UNREACHABLE')),
+          kvRow('Status', pill('bad', 'OFFLINE')),
           kvRow('Error', s.throne_error || 'connection failed')
         );
       }
@@ -166,6 +208,7 @@
       const ec = document.getElementById('egressCard');
       if (s.egress) {
         const e = s.egress;
+        const c = s.controls || {};
         if (e.ok) {
           ec.replaceChildren(
             kvRow('Status', pill('ok', 'HEALTHY')),
@@ -175,12 +218,13 @@
           );
         } else if (e.offline) {
           ec.replaceChildren(
-            kvRow('Status', pill('warn', 'OFFLINE')),
+            kvRow('Status', pill('warn', 'NO NETWORK')),
             kvRow('Info', 'No default route')
           );
         } else {
+          const failLabel = (c.is_direct_mode || c.is_bypassed) ? 'FAILED (DIRECT)' : 'FAILED';
           ec.replaceChildren(
-            kvRow('Status', pill('warn', 'FAILED')),
+            kvRow('Status', pill('warn', failLabel)),
             kvRow('Error', e.error || 'timeout')
           );
         }
@@ -215,18 +259,26 @@
           rows.push(kvRow('Coexistence', d.coexistence_rules + ' rule(s)'));
         }
         gc.replaceChildren(...rows);
-      } else {
+      } else if (s.daemon_installed === false) {
         gc.replaceChildren(
           kvRow('Status', pill('warn', 'NOT INSTALLED')),
           kvRow('Hint', el('span', 'mono', 'sudo throne-sentinel install'))
+        );
+      } else {
+        gc.replaceChildren(
+          kvRow('Status', pill('warn', 'STOPPED')),
+          kvRow('Hint', 'Click Start Background Services')
         );
       }
 
       // Profiles table
       const pb = document.getElementById('profilesBody');
       const frag = document.createDocumentFragment();
+      const ctrl = s.controls || {};
+      const activeId = s.throne && s.throne.profile ? s.throne.profile.id : null;
       for (const p of (s.profiles || [])) {
-        const tr = el('tr', p.running ? 'active' : '');
+        const isActive = Boolean(ctrl.throne_connected && (p.running || (activeId !== null && activeId === p.id)));
+        const tr = el('tr', isActive ? 'active' : '');
         tr.append(el('td', 'mono', '#' + p.id));
         tr.append(el('td', '', p.name || ''));
         tr.append(el('td', 'mono', p.type || ''));
@@ -250,13 +302,14 @@
         tr.append(el('td', 'mono', p.address || ''));
 
         const actionTd = el('td', 'cell-right');
-        if (p.running) {
+        if (isActive) {
           actionTd.append(pill('ok', 'Active'));
         } else {
           const connectBtn = el('button', '', 'Connect');
           connectBtn.type = 'button';
           connectBtn.dataset.action = 'connect';
           connectBtn.dataset.profileId = String(p.id);
+          connectBtn.disabled = !ctrl.throne_up;
           actionTd.append(connectBtn);
         }
         tr.append(actionTd);
@@ -286,7 +339,12 @@
     }
   }
 
-  async function doAction(action, extra) {
+  let actionBusy = false;
+
+  async function doAction(action, extra, triggerBtn) {
+    if (actionBusy) return;
+    actionBusy = true;
+    if (triggerBtn) triggerBtn.disabled = true;
     showToast('Running ' + action + '...');
     try {
       const payload = Object.assign({ action: action }, extra || {});
@@ -303,12 +361,15 @@
       }
     } catch (e) {
       showToast('Action error: ' + e);
+    } finally {
+      actionBusy = false;
+      await loadState();
     }
   }
 
   document.addEventListener('click', function (ev) {
     const btn = ev.target instanceof Element ? ev.target.closest('button') : null;
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     if (btn.id === 'reloadLogsBtn') {
       loadLogs();
       return;
@@ -322,7 +383,7 @@
     if (btn.dataset.profileId) {
       extra.profile_id = Number(btn.dataset.profileId);
     }
-    doAction(action, extra);
+    doAction(action, extra, btn);
   });
 
   loadState();

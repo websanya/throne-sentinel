@@ -20,7 +20,7 @@ pub struct ThroneInbound {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ThroneProfile {
     pub id: i64,
     #[serde(default)]
