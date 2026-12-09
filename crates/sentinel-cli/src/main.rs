@@ -90,31 +90,31 @@ enum Commands {
         #[arg(long)]
         copy: bool,
     },
-    /// Temporarily pause fallback guard for N minutes (requires Touch ID / admin)
+    /// Temporarily pause fallback guard for N minutes (requires admin confirmation)
     Bypass {
         minutes: u64,
         #[arg(long, default_value = "captive portal / maintenance")]
         reason: String,
-        /// Use OS GUI privilege prompt (Touch ID / Admin dialog on macOS)
+        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux)
         #[arg(long)]
         gui_auth: bool,
     },
-    /// Pause VPN & fail-closed guard indefinitely to live on DIRECT internet (requires Touch ID / admin; re-arm via `lock`)
+    /// Pause VPN & fail-closed guard indefinitely to live on DIRECT internet (requires admin; re-arm via `lock`)
     Direct {
         #[arg(long)]
         gui_auth: bool,
     },
-    /// Immediately cancel bypass/DIRECT and arm fail-closed guard + Throne VPN (requires Touch ID / admin)
+    /// Immediately cancel bypass/DIRECT and arm fail-closed guard + Throne VPN (requires admin)
     Lock {
         #[arg(long)]
         gui_auth: bool,
     },
-    /// Reload throne-sentineld configuration and firewall rules (requires Touch ID / admin)
+    /// Reload throne-sentineld configuration and firewall rules (requires admin)
     Reload {
         #[arg(long)]
         gui_auth: bool,
     },
-    /// Restart Throne headless service (requires Touch ID / admin)
+    /// Restart Throne headless service (requires admin)
     RestartThrone {
         #[arg(long)]
         gui_auth: bool,
@@ -128,10 +128,10 @@ enum Commands {
     UpdateThrone {
         #[arg(short = 'y', long)]
         yes: bool,
-        /// Use OS GUI privilege prompt (Touch ID / Admin dialog on macOS)
+        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux)
         #[arg(long)]
         gui_auth: bool,
-        /// Override macOS user owning Throne data directory (internal for elevated calls)
+        /// Override user owning Throne data directory (internal for elevated calls)
         #[arg(long)]
         user: Option<String>,
     },
@@ -139,33 +139,33 @@ enum Commands {
     SelfUpdate {
         #[arg(short = 'y', long)]
         yes: bool,
-        /// Use OS GUI privilege prompt (Touch ID / Admin dialog on macOS)
+        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux)
         #[arg(long)]
         gui_auth: bool,
-        /// Override macOS user owning ThroneSentinel.app (internal for elevated calls)
+        /// Override user owning tray/app directory (internal for elevated calls)
         #[arg(long)]
         user: Option<String>,
     },
-    /// Install & start throne-sentineld system daemon (macOS LaunchDaemon, requires sudo)
+    /// Install & start throne-sentineld system daemon (macOS LaunchDaemon / Linux systemd, requires sudo)
     Install {
-        /// Also install local.throne.headless LaunchDaemon (replaces GUI Throne with headless daemon)
+        /// Also install Throne headless system service (replaces desktop GUI with background daemon)
         #[arg(long)]
         with_headless: bool,
         #[arg(short = 'y', long)]
         yes: bool,
     },
-    /// Verify Throne API, guard daemon, PF rules, and egress health
+    /// Verify Throne API, guard daemon, firewall rules, and egress health
     Verify,
-    /// Emergency rollback: unload sentinel daemons and flush fallback firewall anchors
+    /// Emergency rollback: unload sentinel daemons and flush fallback firewall rules
     Rollback,
-    /// Emergency unlock to DIRECT internet (disarms Throne kill_switch/TUN + flushes PF anchors; works even without sentineld)
+    /// Emergency unlock to DIRECT internet (disarms Throne kill_switch/TUN + flushes fallback guard; works even without sentineld)
     UnlockDirect {
         #[arg(long)]
         gui_auth: bool,
         #[arg(long)]
         user: Option<String>,
     },
-    /// Switch cleanly between 'gui' (desktop Throne.app) and 'headless' (system LaunchDaemon) with zero leak
+    /// Switch cleanly between 'gui' (desktop Throne) and 'headless' (system daemon) with zero leak
     Mode {
         /// Target mode: gui or headless
         target: String,
@@ -174,7 +174,7 @@ enum Commands {
         #[arg(long)]
         user: Option<String>,
     },
-    /// Unload all daemons (sentineld + headless Throne), disable across reboots, and flush PF -> 0 background services, pure DIRECT
+    /// Unload all daemons (sentineld + headless Throne), disable across reboots, and flush guard -> 0 background services, pure DIRECT
     Stop {
         #[arg(long)]
         gui_auth: bool,
@@ -188,7 +188,7 @@ enum Commands {
         #[arg(long)]
         user: Option<String>,
     },
-    /// Cleanly uninstall daemons, LaunchAgent, app bundle, and flush PF anchors (keeps config unless --purge-config)
+    /// Cleanly uninstall daemons, desktop integration, and fallback guard rules (keeps config unless --purge-config)
     Uninstall {
         /// Also delete config.toml and log directories
         #[arg(long)]

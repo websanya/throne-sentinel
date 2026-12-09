@@ -51,11 +51,25 @@ pub fn has_default_route() -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("ip")
-            .args(["route", "show", "default"])
-            .output()
-            .map(|o| o.status.success() && !o.stdout.is_empty())
-            .unwrap_or(true)
+        let ip_bin = ["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).is_file())
+            .unwrap_or("ip");
+        let mut any_checked = false;
+        for args in [
+            ["-4", "route", "show", "default"].as_slice(),
+            ["-6", "route", "show", "default"].as_slice(),
+        ] {
+            if let Ok(out) = Command::new(ip_bin).args(args).output() {
+                if out.status.success() {
+                    any_checked = true;
+                    if !out.stdout.is_empty() {
+                        return true;
+                    }
+                }
+            }
+        }
+        !any_checked
     }
     #[cfg(target_os = "windows")]
     {

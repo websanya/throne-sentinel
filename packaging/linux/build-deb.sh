@@ -43,7 +43,7 @@ install -m 0755 "${BIN_DIR}/throne-sentinel" "${STAGE}/usr/bin/throne-sentinel"
 install -m 0755 "${BIN_DIR}/throne-sentineld" "${STAGE}/usr/bin/throne-sentineld"
 install -m 0755 "${BIN_DIR}/throne-sentinel-tray" "${STAGE}/usr/bin/throne-sentinel-tray"
 
-install -m 0644 "${REPO_ROOT}/config.example.toml" "${STAGE}/etc/throne-sentinel/config.toml"
+install -m 0644 "${REPO_ROOT}/packaging/linux/config.linux.toml" "${STAGE}/etc/throne-sentinel/config.toml"
 install -m 0644 "${REPO_ROOT}/packaging/linux/throne-sentineld.service" "${STAGE}/usr/lib/systemd/system/throne-sentineld.service"
 install -m 0644 "${REPO_ROOT}/packaging/linux/io.github.websanya.throne-sentinel.policy" "${STAGE}/usr/share/polkit-1/actions/io.github.websanya.throne-sentinel.policy"
 install -m 0644 "${REPO_ROOT}/packaging/linux/throne-sentinel.desktop" "${STAGE}/usr/share/applications/throne-sentinel.desktop"
@@ -60,7 +60,7 @@ Architecture: ${DEB_ARCH}
 Maintainer: Alexander <3403777+websanya@users.noreply.github.com>
 Homepage: https://github.com/websanya/throne-sentinel
 Depends: nftables, systemd
-Recommends: polkitd | policykit-1, libnotify-bin
+Recommends: polkitd | policykit-1, libnotify-bin, libayatana-appindicator3-1 | libappindicator3-1, libgtk-3-0t64 | libgtk-3-0
 Description: Fail-closed fallback firewall guard and controller for Throne
  Throne Sentinel enforces a fail-closed nftables fallback guard
  (table inet throne_sentinel), provides a diagnostic CLI, desktop tray,
@@ -77,9 +77,10 @@ set -e
 mkdir -p /var/log/throne-sentinel
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
+  systemctl try-restart throne-sentineld.service 2>/dev/null || true
 fi
 echo "throne-sentinel installed."
-echo "1. Review /etc/throne-sentinel/config.toml (set sentinel.user)."
+echo "1. Review /etc/throne-sentinel/config.toml (set sentinel.user to your desktop user)."
 echo "2. Start the fail-closed guard when Throne is ready:"
 echo "   sudo systemctl enable --now throne-sentineld.service"
 echo "3. Verify: throne-sentinel verify"

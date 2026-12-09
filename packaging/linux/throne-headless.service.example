@@ -12,7 +12,7 @@ User=<USER>
 Environment=HOME=/home/<USER>
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
-ExecStart=/opt/throne/Throne --headless --data-dir /home/<USER>/.config/Throne --api-listen 127.0.0.1:9095 --restart-mode exit
+ExecStart=/opt/Throne/Throne --headless --data-dir /home/<USER>/.config/Throne --api-listen 127.0.0.1:9095 --restart-mode exit
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=65536

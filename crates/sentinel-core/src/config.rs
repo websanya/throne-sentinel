@@ -155,7 +155,7 @@ fn default_throne_app_path() -> String {
     }
     #[cfg(target_os = "linux")]
     {
-        "/opt/throne".to_string()
+        "/opt/Throne".to_string()
     }
     #[cfg(target_os = "windows")]
     {

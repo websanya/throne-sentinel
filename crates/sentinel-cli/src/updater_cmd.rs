@@ -12,8 +12,6 @@ use sentinel_api::{
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use sentinel_core::ControlRequest;
 use sentinel_core::{APP_VERSION, SentinelConfig, config::is_safe_username};
-#[cfg(target_os = "linux")]
-use sentinel_fw::linux_nft::LinuxNftBackend;
 use serde::Serialize;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -767,6 +765,20 @@ fn is_linux_systemd_active(unit: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn stop_linux_systemd(unit: &str) -> bool {
+    let bin = if Path::new("/usr/bin/systemctl").is_file() {
+        "/usr/bin/systemctl"
+    } else {
+        "systemctl"
+    };
+    Command::new(bin)
+        .args(["stop", unit])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
 fn restart_linux_systemd(unit: &str) -> bool {
     let bin = if Path::new("/usr/bin/systemctl").is_file() {
         "/usr/bin/systemctl"
@@ -838,7 +850,10 @@ fn upgrade_throne_linux(
         }
         let _ = client.shutdown();
     }
-    thread::sleep(Duration::from_secs(2));
+    if headless_active {
+        let _ = stop_linux_systemd("throne-headless.service");
+    }
+    crate::install_linux::wait_for_throne_exit(12);
 
     if backup_dir.exists() {
         std::fs::remove_dir_all(&backup_dir)
@@ -877,12 +892,8 @@ fn upgrade_throne_linux(
     println!("Starting upgraded Throne ({expected_version})...");
     if headless_active {
         let _ = restart_linux_systemd("throne-headless.service");
-    } else {
-        println!(
-            "Upgraded {} (re-launch desktop Throne GUI to finish starting).",
-            target_dir.display()
-        );
-        return Ok(());
+    } else if let Err(e) = crate::install_linux::launch_gui_throne_linux(cfg) {
+        eprintln!("[updater] warning: could not auto-relaunch desktop Throne GUI: {e}");
     }
 
     let api_deadline = Instant::now() + Duration::from_secs(25);
@@ -927,7 +938,6 @@ fn upgrade_throne_linux(
         while Instant::now() < contract_deadline {
             match ThroneClient::from_config(cfg).and_then(|c| c.status()) {
                 Ok(st) => {
-                    let native_guard = LinuxNftBackend::detect_native_guard();
                     let egress = if was_running {
                         let proxy = effective_proxy_addr(cfg, Some(&st));
                         Some(probe_egress_with_endpoints(
@@ -937,11 +947,13 @@ fn upgrade_throne_linux(
                     } else {
                         None
                     };
+                    // Pass `None` for native table name check on Linux so upstream table renames
+                    // do not trigger false rollbacks while kill_switch == "armed" and live egress pass.
                     match evaluate_upgrade_contract(
                         &st,
                         headless_active,
                         was_running,
-                        native_guard,
+                        None,
                         egress.as_ref(),
                     ) {
                         Ok(()) => {
@@ -987,7 +999,11 @@ fn upgrade_throne_linux(
             );
             let _ = std::fs::remove_dir_all(&target_dir);
             let _ = std::fs::rename(&backup_dir, &target_dir);
-            let _ = restart_linux_systemd("throne-headless.service");
+            if headless_active {
+                let _ = restart_linux_systemd("throne-headless.service");
+            } else {
+                let _ = crate::install_linux::launch_gui_throne_linux(cfg);
+            }
             bail!("Throne upgrade rolled back: {last_failure}")
         }
     }
