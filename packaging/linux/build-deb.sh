@@ -27,13 +27,14 @@ for bin in throne-sentinel throne-sentineld throne-sentinel-tray; do
 done
 
 STAGE="$(mktemp -d)"
+chmod 0755 "$STAGE"
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p \
   "${STAGE}/DEBIAN" \
   "${STAGE}/usr/bin" \
   "${STAGE}/etc/throne-sentinel" \
-  "${STAGE}/lib/systemd/system" \
+  "${STAGE}/usr/lib/systemd/system" \
   "${STAGE}/usr/share/polkit-1/actions" \
   "${STAGE}/usr/share/applications" \
   "${STAGE}/usr/share/doc/throne-sentinel"
@@ -43,7 +44,7 @@ install -m 0755 "${BIN_DIR}/throne-sentineld" "${STAGE}/usr/bin/throne-sentineld
 install -m 0755 "${BIN_DIR}/throne-sentinel-tray" "${STAGE}/usr/bin/throne-sentinel-tray"
 
 install -m 0644 "${REPO_ROOT}/config.example.toml" "${STAGE}/etc/throne-sentinel/config.toml"
-install -m 0644 "${REPO_ROOT}/packaging/linux/throne-sentineld.service" "${STAGE}/lib/systemd/system/throne-sentineld.service"
+install -m 0644 "${REPO_ROOT}/packaging/linux/throne-sentineld.service" "${STAGE}/usr/lib/systemd/system/throne-sentineld.service"
 install -m 0644 "${REPO_ROOT}/packaging/linux/io.github.websanya.throne-sentinel.policy" "${STAGE}/usr/share/polkit-1/actions/io.github.websanya.throne-sentinel.policy"
 install -m 0644 "${REPO_ROOT}/packaging/linux/throne-sentinel.desktop" "${STAGE}/usr/share/applications/throne-sentinel.desktop"
 install -m 0644 "${REPO_ROOT}/README.md" "${STAGE}/usr/share/doc/throne-sentinel/README.md"
