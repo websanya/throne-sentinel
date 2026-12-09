@@ -19,8 +19,8 @@
     </div>
     <div class="toolbar">
       <button type="button" data-action="refresh">Refresh</button>
-      <button type="button" data-action="check_egress">Check Egress</button>
-      <button type="button" data-action="check_updates">Check Updates</button>
+      <button type="button" data-action="check_egress">Check Public IP</button>
+      <button type="button" data-action="check_updates">Check for Updates</button>
       <button type="button" data-action="copy_diag">Copy Diagnostics</button>
     </div>
   </header>
@@ -33,14 +33,14 @@
       <h2>Throne Core</h2>
       <div id="throneCard">Loading...</div>
       <div class="btn-row">
+        <button type="button" data-action="best">Connect Fastest</button>
         <button type="button" data-action="reconnect">Reconnect</button>
-        <button type="button" data-action="best">Best</button>
         <button type="button" class="danger" data-action="disconnect">Disconnect</button>
       </div>
     </div>
 
     <div class="card">
-      <h2>Live Egress</h2>
+      <h2>Public IP &amp; Connection</h2>
       <div id="egressCard">Loading...</div>
     </div>
 
@@ -50,29 +50,27 @@
     </div>
 
     <div class="card">
-      <h2>Privileged Controls (Admin)</h2>
+      <h2 id="privTitle">Privileged Controls</h2>
       <div class="muted-hint">
-        Requires OS admin confirmation (Touch ID on macOS, Polkit on Linux). Bypass auto-rearms when timer expires.
+        Requires OS admin confirmation (Touch ID on macOS, Polkit on Linux). Temporary pause auto-rearms when timer expires.
       </div>
       <div class="btn-row">
-        <button type="button" class="warn" data-action="bypass" data-minutes="2">Bypass 2m</button>
-        <button type="button" class="warn" data-action="bypass" data-minutes="5">Bypass 5m</button>
-        <button type="button" class="warn" data-action="bypass" data-minutes="15">Bypass 15m</button>
+        <button type="button" class="warn" data-action="bypass" data-minutes="2">Pause 2m</button>
+        <button type="button" class="warn" data-action="bypass" data-minutes="5">Pause 5m</button>
+        <button type="button" class="warn" data-action="bypass" data-minutes="15">Pause 15m</button>
       </div>
       <div class="btn-row">
-        <button type="button" class="primary" data-action="lock">Lock &amp; Resume VPN</button>
-        <button type="button" data-action="restart_throne">Restart Headless</button>
+        <button type="button" class="primary" data-action="lock">Resume Guard &amp; VPN</button>
+        <button type="button" class="danger" id="directBtn" data-action="unlock_direct">Pause Guard &amp; VPN (Direct Mode)</button>
       </div>
       <div class="btn-row">
-        <button type="button" data-action="mode_gui">Switch to Throne GUI</button>
-        <button type="button" data-action="mode_headless">Switch to Headless</button>
+        <button type="button" data-action="mode_gui">Switch Throne to GUI</button>
+        <button type="button" data-action="mode_headless">Switch Throne to Headless</button>
+        <button type="button" data-action="restart_throne">Restart Throne (Headless)</button>
       </div>
       <div class="btn-row">
-        <button type="button" class="danger" data-action="unlock_direct">Disable All (Live in DIRECT)</button>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="danger" data-action="stop_daemons">Unload Daemons (Stop)</button>
-        <button type="button" class="primary" data-action="start_daemons">Start Daemons</button>
+        <button type="button" class="primary" data-action="start_daemons">Start Background Services</button>
+        <button type="button" class="danger" data-action="stop_daemons">Stop Background Services</button>
       </div>
     </div>
   </div>
@@ -81,8 +79,8 @@
     <div class="section-head">
       <h2 class="card-title-inline">Profiles (Manual 1-Click Switch)</h2>
       <div class="actions-inline">
-        <button type="button" data-action="test_latencies">Test Latencies</button>
-        <button type="button" class="primary" data-action="deep_test">Deep Test (Anti-TSPU Speed)</button>
+        <button type="button" data-action="test_latencies">Test Profile Pings</button>
+        <button type="button" class="primary" data-action="deep_test">Deep Test (Ping, IP &amp; Speed)</button>
       </div>
     </div>
     <div class="table-wrap">

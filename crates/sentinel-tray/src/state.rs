@@ -15,6 +15,11 @@ pub fn set_explicit_config_path(path: PathBuf) {
     let _ = EXPLICIT_CONFIG_PATH.set(path);
 }
 
+#[cfg(target_os = "macos")]
+pub const AUTH_LABEL: &str = "Touch ID";
+#[cfg(not(target_os = "macos"))]
+pub const AUTH_LABEL: &str = "Admin";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HealthState {
@@ -24,9 +29,37 @@ pub enum HealthState {
     Gray,
 }
 
+/// Shared UI action permissions computed once in Rust and consumed identically by both
+/// the native tray menu (`muda`) and the Battle-Card Web UI (`/api/state`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct UiControls {
+    pub throne_up: bool,
+    pub throne_connected: bool,
+    pub throne_headless: bool,
+    pub daemon_running: bool,
+    pub is_direct_mode: bool,
+    pub is_bypassed: bool,
+    pub is_locked_healthy: bool,
+    pub can_connect_profiles: bool,
+    pub can_connect_best: bool,
+    pub can_reconnect: bool,
+    pub can_disconnect: bool,
+    pub can_test_profiles: bool,
+    pub can_pause_bypass: bool,
+    pub can_pause_direct: bool,
+    pub can_lock: bool,
+    pub can_switch_to_gui: bool,
+    pub can_switch_to_headless: bool,
+    pub can_restart_throne: bool,
+    pub can_start_daemons: bool,
+    pub can_stop_daemons: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSnapshot {
     pub sentinel_version: String,
+    pub auth_label: String,
     pub health: HealthState,
     pub menu_title: String,
     pub throne: Option<ThroneStatus>,
@@ -34,9 +67,12 @@ pub struct AppSnapshot {
     pub profiles: Vec<ThroneProfile>,
     pub routes: Vec<ThroneRoute>,
     pub daemon: Option<DaemonStatus>,
+    pub daemon_installed: Option<bool>,
+    pub headless_installed: Option<bool>,
     pub egress: Option<EgressResult>,
     pub throne_update: Option<UpdateCheckResult>,
     pub sentinel_update: Option<UpdateCheckResult>,
+    pub controls: UiControls,
     pub last_action_msg: Option<String>,
     pub busy: bool,
     pub updated_at: i64,
@@ -44,8 +80,9 @@ pub struct AppSnapshot {
 
 impl Default for AppSnapshot {
     fn default() -> Self {
-        Self {
+        let mut snap = Self {
             sentinel_version: APP_VERSION.to_string(),
+            auth_label: AUTH_LABEL.to_string(),
             health: HealthState::Gray,
             menu_title: " ...".to_string(),
             throne: None,
@@ -53,13 +90,138 @@ impl Default for AppSnapshot {
             profiles: Vec::new(),
             routes: Vec::new(),
             daemon: None,
+            daemon_installed: None,
+            headless_installed: None,
             egress: None,
             throne_update: None,
             sentinel_update: None,
+            controls: UiControls::default(),
             last_action_msg: None,
             busy: false,
             updated_at: 0,
-        }
+        };
+        snap.controls = compute_controls(&snap);
+        snap
+    }
+}
+
+pub fn is_profile_active(snap: &AppSnapshot, p: &ThroneProfile) -> bool {
+    let Some(st) = &snap.throne else {
+        return false;
+    };
+    if !st.core || st.state != "running" {
+        return false;
+    }
+    p.running || st.profile.as_ref().is_some_and(|cur| cur.id == p.id)
+}
+
+pub fn compute_controls(snap: &AppSnapshot) -> UiControls {
+    let throne_up = snap.throne.is_some();
+    let throne_connected = snap
+        .throne
+        .as_ref()
+        .is_some_and(|t| t.core && t.state == "running");
+    let throne_headless = snap
+        .throne
+        .as_ref()
+        .is_some_and(|t| t.capabilities.headless);
+    let throne_has_last = snap.throne.as_ref().is_some_and(|t| t.last_profile_id > 0);
+    let throne_ks_armed = snap
+        .throne
+        .as_ref()
+        .is_some_and(|t| t.kill_switch == "armed");
+    let throne_tun_on = snap.throne.as_ref().is_some_and(|t| t.tun);
+    let throne_degraded = snap.throne.as_ref().is_some_and(|t| {
+        t.degraded.is_some()
+            || t.kill_switch_error
+                .as_deref()
+                .is_some_and(|e| !e.trim().is_empty())
+    });
+    let has_profiles = !snap.profiles.is_empty();
+
+    let daemon_running = snap.daemon.is_some();
+    let is_direct_mode = snap.daemon.as_ref().is_some_and(|d| d.paused_direct);
+    let is_bypassed = !is_direct_mode
+        && snap
+            .daemon
+            .as_ref()
+            .and_then(|d| d.bypass_remaining_secs())
+            .is_some();
+    let guard_fallback_on = snap.daemon.as_ref().is_some_and(|d| d.fallback_active);
+    let guard_has_error = snap.daemon.as_ref().is_some_and(|d| d.last_error.is_some());
+
+    let throne_needs_rearm = snap.throne.as_ref().is_some_and(|t| {
+        t.kill_switch != "armed" || throne_degraded || (throne_connected && !t.tun)
+    });
+    let is_locked_healthy = daemon_running
+        && !is_direct_mode
+        && !is_bypassed
+        && guard_fallback_on
+        && !guard_has_error
+        && !throne_needs_rearm;
+
+    let daemon_can_start = snap.daemon_installed != Some(false);
+    let headless_available = snap.headless_installed != Some(false);
+
+    UiControls {
+        throne_up,
+        throne_connected,
+        throne_headless,
+        daemon_running,
+        is_direct_mode,
+        is_bypassed,
+        is_locked_healthy,
+        can_connect_profiles: throne_up && has_profiles,
+        can_connect_best: throne_up && has_profiles,
+        can_reconnect: throne_up && (throne_connected || throne_has_last),
+        can_disconnect: throne_up && throne_connected,
+        can_test_profiles: throne_up && has_profiles,
+        can_pause_bypass: daemon_running && !is_direct_mode && !is_bypassed,
+        can_pause_direct: !daemon_running
+            || !is_direct_mode
+            || guard_fallback_on
+            || throne_ks_armed
+            || throne_tun_on,
+        can_lock: daemon_running && !is_locked_healthy,
+        can_switch_to_gui: !throne_up || throne_headless,
+        can_switch_to_headless: (!throne_up || !throne_headless) && headless_available,
+        can_restart_throne: daemon_running && (!throne_up || throne_headless) && headless_available,
+        can_start_daemons: !daemon_running && daemon_can_start,
+        can_stop_daemons: daemon_running,
+    }
+}
+
+pub fn detect_installed_services() -> (Option<bool>, Option<bool>) {
+    #[cfg(target_os = "macos")]
+    {
+        let daemon =
+            std::path::Path::new("/Library/LaunchDaemons/local.throne-sentinel.daemon.plist")
+                .exists();
+        let headless =
+            std::path::Path::new("/Library/LaunchDaemons/local.throne.headless.plist").exists();
+        (Some(daemon), Some(headless))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let daemon = [
+            "/etc/systemd/system/throne-sentineld.service",
+            "/usr/lib/systemd/system/throne-sentineld.service",
+            "/lib/systemd/system/throne-sentineld.service",
+        ]
+        .iter()
+        .any(|p| std::path::Path::new(p).exists());
+        let headless = [
+            "/etc/systemd/system/throne-headless.service",
+            "/usr/lib/systemd/system/throne-headless.service",
+            "/lib/systemd/system/throne-headless.service",
+        ]
+        .iter()
+        .any(|p| std::path::Path::new(p).exists());
+        (Some(daemon), Some(headless))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        (None, None)
     }
 }
 
@@ -178,7 +340,10 @@ pub fn refresh_state(
     if !routes.is_empty() {
         guard.routes = routes;
     }
+    let (daemon_installed, headless_installed) = detect_installed_services();
     guard.daemon = daemon;
+    guard.daemon_installed = daemon_installed;
+    guard.headless_installed = headless_installed;
     if let Some(eg) = egress_opt {
         guard.egress = Some(eg);
     }
@@ -194,6 +359,7 @@ pub fn refresh_state(
     let (h, t) = compute_health_and_title(&guard);
     guard.health = h;
     guard.menu_title = t;
+    guard.controls = compute_controls(&guard);
 }
 
 pub fn find_cli_binary() -> Option<PathBuf> {

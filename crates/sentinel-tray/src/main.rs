@@ -9,8 +9,9 @@ use rand::RngCore;
 use sentinel_api::ThroneClient;
 use sentinel_core::{APP_VERSION, SentinelConfig};
 use state::{
-    AppSnapshot, HealthState, SharedSnapshot, build_diagnostics_text, copy_to_clipboard,
-    lock_snapshot, notify_os, refresh_state, run_cli_privileged, set_explicit_config_path,
+    AUTH_LABEL, AppSnapshot, HealthState, SharedSnapshot, build_diagnostics_text, compute_controls,
+    copy_to_clipboard, is_profile_active, lock_snapshot, notify_os, refresh_state,
+    run_cli_privileged, set_explicit_config_path,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -38,7 +39,7 @@ enum UserEvent {
     MenuAction(MenuId),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ActionKind {
     ConnectProfile(i64),
     Reconnect,
@@ -64,32 +65,57 @@ enum ActionKind {
     Quit,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MenuNode {
+    Label(String),
+    Item {
+        label: String,
+        enabled: bool,
+        action: ActionKind,
+    },
+    Submenu {
+        label: String,
+        enabled: bool,
+        items: Vec<MenuNode>,
+    },
+    Separator,
+}
+
 fn random_token() -> String {
     let mut buf = [0u8; 16];
     rand::rng().fill_bytes(&mut buf);
     hex::encode(buf)
 }
 
-/// Deterministic fingerprint of everything displayed in the menu.
+/// Deterministic fingerprint of everything displayed in or gating the menu.
 /// Prevents needless `tray.set_menu()` swaps on unchanged background ticks (eliminating
 /// macOS AppKit `NSMenu` flicker and `muda` use-after-free while the menu is open).
 fn menu_fingerprint(snap: &AppSnapshot, dashboard_ready: bool) -> String {
     let mut parts = Vec::new();
     parts.push(dashboard_ready.to_string());
+    parts.push(format!(
+        "inst:{:?}:{:?}",
+        snap.daemon_installed, snap.headless_installed
+    ));
     if let Some(st) = &snap.throne {
         parts.push(format!(
-            "t:{}:{}:{}:{}:{:?}:{}",
+            "t:{}:{}:{}:{}:{}:{}:{:?}:{}:{:?}:{:?}",
             st.version,
             st.capabilities.headless,
+            st.core,
             st.state,
             st.tun,
+            st.last_profile_id,
             st.profile.as_ref().map(|p| (p.id, &p.name)),
-            st.kill_switch
+            st.kill_switch,
+            st.degraded,
+            st.kill_switch_error
         ));
     } else {
         parts.push("t:down".to_string());
     }
     if let Some(eg) = &snap.egress {
+        // Deliberately exclude latency_ms so routine RTT jitter never triggers NSMenu swaps
         parts.push(format!(
             "e:{}:{}:{:?}:{:?}",
             eg.ok, eg.offline, eg.ip, eg.loc
@@ -99,17 +125,29 @@ fn menu_fingerprint(snap: &AppSnapshot, dashboard_ready: bool) -> String {
         // Bucket remaining bypass seconds to whole minutes so menu only updates once/min
         let bypass_min = ds.bypass_remaining_secs().map(|s| (s + 59) / 60);
         parts.push(format!(
-            "d:{}:{:?}:{:?}:{}:{:?}",
-            ds.fallback_active, ds.native_guard, ds.active_interface, ds.paused_direct, bypass_min
+            "d:{}:{}:{:?}:{:?}:{}:{:?}:{:?}",
+            ds.backend,
+            ds.fallback_active,
+            ds.native_guard,
+            ds.active_interface,
+            ds.paused_direct,
+            bypass_min,
+            ds.last_error
         ));
     } else {
         parts.push("d:none".to_string());
     }
     if let Some(u) = &snap.throne_update {
-        parts.push(format!("tu:{}:{}", u.update_available, u.latest_version));
+        parts.push(format!(
+            "tu:{}:{}:{}",
+            u.update_available, u.current_version, u.latest_version
+        ));
     }
     if let Some(u) = &snap.sentinel_update {
-        parts.push(format!("su:{}:{}", u.update_available, u.latest_version));
+        parts.push(format!(
+            "su:{}:{}:{}",
+            u.update_available, u.current_version, u.latest_version
+        ));
     }
     for p in &snap.profiles {
         parts.push(format!(
@@ -119,11 +157,6 @@ fn menu_fingerprint(snap: &AppSnapshot, dashboard_ready: bool) -> String {
     }
     parts.join("|")
 }
-
-#[cfg(target_os = "macos")]
-const AUTH_LABEL: &str = "Touch ID";
-#[cfg(not(target_os = "macos"))]
-const AUTH_LABEL: &str = "Admin";
 
 #[cfg(target_os = "macos")]
 const DESKTOP_APP_LABEL: &str = "desktop Throne.app";
@@ -140,47 +173,72 @@ fn backend_short_label(backend: &str) -> &'static str {
     }
 }
 
-fn build_menu(
-    snap: &AppSnapshot,
-    dashboard_url: Option<&str>,
-) -> (Menu, HashMap<MenuId, ActionKind>) {
-    let menu = Menu::new();
-    let mut actions = HashMap::new();
+fn build_menu_spec(snap: &AppSnapshot, dashboard_ready: bool) -> Vec<MenuNode> {
+    let controls = compute_controls(snap);
+    let mut nodes = Vec::new();
 
-    // Header status lines
+    // Group 1: Live status header (non-interactive labels)
     let throne_line = if let Some(st) = &snap.throne {
-        let p = st
-            .profile
-            .as_ref()
-            .map(|p| p.display_name())
-            .unwrap_or_else(|| "Disconnected".to_string());
-        format!("Throne v{} · {} ({})", st.version, p, st.state)
+        let mode = if st.capabilities.headless {
+            "Headless"
+        } else {
+            "GUI"
+        };
+        if controls.throne_connected {
+            let prof = st
+                .profile
+                .as_ref()
+                .map(|p| p.display_name())
+                .unwrap_or_else(|| "Connected".to_string());
+            if st.kill_switch != "armed" {
+                format!("Throne v{} ({mode}) · {prof} (Kill Switch Off)", st.version)
+            } else if st.degraded.is_some()
+                || st
+                    .kill_switch_error
+                    .as_deref()
+                    .is_some_and(|e| !e.trim().is_empty())
+            {
+                format!("Throne v{} ({mode}) · {prof} (Degraded)", st.version)
+            } else {
+                format!("Throne v{} ({mode}) · {prof}", st.version)
+            }
+        } else {
+            format!("Throne v{} ({mode}) · Disconnected", st.version)
+        }
     } else {
-        "Throne: Unreachable".to_string()
+        "Throne: Offline (Unreachable)".to_string()
     };
-    let _ = menu.append(&MenuItem::new(throne_line, false, None));
+    nodes.push(MenuNode::Label(throne_line));
 
-    let egress_line = match &snap.egress {
-        Some(eg) if eg.ok => format!(
-            "Egress: {} ({}, {}ms)",
-            eg.ip.as_deref().unwrap_or("-"),
-            eg.loc.as_deref().unwrap_or("-"),
-            eg.latency_ms.unwrap_or(0)
-        ),
-        Some(eg) if eg.offline => "Egress: Network Offline".to_string(),
-        Some(_) => "Egress: Probe Failed (check VPN)".to_string(),
-        None => "Egress: Checking...".to_string(),
+    let ip_line = match &snap.egress {
+        Some(eg) if eg.ok => {
+            let ip = eg.ip.as_deref().unwrap_or("-");
+            match eg.loc.as_deref().filter(|s| !s.is_empty()) {
+                Some(loc) => format!("Public IP: {ip} ({loc})"),
+                None => format!("Public IP: {ip}"),
+            }
+        }
+        Some(eg) if eg.offline => "Public IP: No Network".to_string(),
+        Some(_) if controls.is_direct_mode || controls.is_bypassed => {
+            "Public IP: Check Failed (Direct Mode)".to_string()
+        }
+        Some(_) => "Public IP: Check Failed (Check VPN)".to_string(),
+        None => "Public IP: Checking...".to_string(),
     };
-    let _ = menu.append(&MenuItem::new(egress_line, false, None));
+    nodes.push(MenuNode::Label(ip_line));
 
-    let daemon_running = snap.daemon.is_some();
+    let bypass_mins = snap
+        .daemon
+        .as_ref()
+        .and_then(|d| d.bypass_remaining_secs())
+        .map(|s| (s + 59) / 60);
+
     let guard_line = match &snap.daemon {
         Some(ds) => {
             if ds.paused_direct {
-                "Guard: DIRECT MODE (paused until Lock)".to_string()
-            } else if let Some(rem) = ds.bypass_remaining_secs() {
-                let mins = (rem + 59) / 60;
-                format!("Guard: DIRECT BYPASS ({mins}m left)")
+                "Guard: Paused (Direct Mode)".to_string()
+            } else if let Some(mins) = bypass_mins {
+                format!("Guard: Bypassed ({mins}m left)")
             } else if ds.fallback_active {
                 let wan = ds
                     .active_interface
@@ -188,55 +246,51 @@ fn build_menu(
                     .map(|i| format!(" · {i}"))
                     .unwrap_or_default();
                 let fw_label = backend_short_label(&ds.backend);
-                format!(
-                    "Guard: Fail-Closed Armed ({}{wan})",
-                    if ds.native_guard == Some(true) {
-                        format!("{fw_label} + Native")
-                    } else {
-                        format!("{fw_label} Fallback")
-                    }
-                )
+                if ds.native_guard == Some(true) {
+                    format!("Guard: Armed ({fw_label} + Native{wan})")
+                } else {
+                    format!("Guard: Armed ({fw_label} Fallback{wan})")
+                }
             } else {
-                "Guard: Disarmed".to_string()
+                "Guard: Disarmed (Error)".to_string()
             }
         }
-        None => "Guard: Daemon not installed (CLI: install)".to_string(),
+        None if snap.daemon_installed == Some(false) => {
+            "Guard: Not Installed (Run CLI install)".to_string()
+        }
+        None => "Guard: Stopped".to_string(),
     };
-    let _ = menu.append(&MenuItem::new(guard_line, false, None));
+    nodes.push(MenuNode::Label(guard_line));
 
-    // Top-level 1-click install badge if an update is available
+    // Top-level 1-click update items (only when an update is actually available)
     if let Some(u) = &snap.throne_update {
         if u.update_available {
-            let item = MenuItem::new(
-                format!(
-                    "Install Throne Update ({} -> {}) [{AUTH_LABEL}]",
+            nodes.push(MenuNode::Item {
+                label: format!(
+                    "Install Throne Update ({} -> {}) · {AUTH_LABEL}",
                     u.current_version, u.latest_version
                 ),
-                true,
-                None,
-            );
-            actions.insert(item.id().clone(), ActionKind::InstallThroneUpdate);
-            let _ = menu.append(&item);
+                enabled: true,
+                action: ActionKind::InstallThroneUpdate,
+            });
         }
     }
     if let Some(u) = &snap.sentinel_update {
         if u.update_available {
-            let item = MenuItem::new(
-                format!(
-                    "Install Sentinel Update (v{} -> v{})",
+            nodes.push(MenuNode::Item {
+                label: format!(
+                    "Install Sentinel Update (v{} -> v{}) · {AUTH_LABEL}",
                     u.current_version, u.latest_version
                 ),
-                true,
-                None,
-            );
-            actions.insert(item.id().clone(), ActionKind::InstallSentinelUpdate);
-            let _ = menu.append(&item);
+                enabled: true,
+                action: ActionKind::InstallSentinelUpdate,
+            });
         }
     }
 
-    let _ = menu.append(&PredefinedMenuItem::separator());
+    nodes.push(MenuNode::Separator);
 
-    // List all Throne profiles generically; show [type] when names repeat across protocols
+    // Group 2: Profiles (active profile disabled; all disabled when Throne is unreachable)
     let mut name_counts: HashMap<String, usize> = HashMap::new();
     for p in &snap.profiles {
         *name_counts.entry(p.display_name()).or_insert(0) += 1;
@@ -249,8 +303,9 @@ fn build_menu(
         (snap.profiles.as_slice(), &[][..])
     };
 
-    let format_profile_label = |p: &sentinel_api::ThroneProfile| -> String {
-        let dot = if p.running { "● " } else { "   " };
+    let build_profile_node = |p: &sentinel_api::ThroneProfile| -> MenuNode {
+        let active = is_profile_active(snap, p);
+        let dot = if active { "● " } else { "   " };
         let name = p.display_name();
         let kind_suffix = if name_counts.get(&name).copied().unwrap_or(0) > 1 {
             format!(" [{}]", p.kind)
@@ -262,202 +317,299 @@ fn build_menu(
         } else {
             String::new()
         };
-        format!("{dot}{name}{kind_suffix}{ping}")
+        MenuNode::Item {
+            label: format!("{dot}{name}{kind_suffix}{ping}"),
+            enabled: controls.throne_up && !active,
+            action: ActionKind::ConnectProfile(p.id),
+        }
     };
 
     for p in inline_profiles {
-        let item = MenuItem::new(format_profile_label(p), true, None);
-        actions.insert(item.id().clone(), ActionKind::ConnectProfile(p.id));
-        let _ = menu.append(&item);
+        nodes.push(build_profile_node(p));
     }
-
     if !overflow_profiles.is_empty() {
-        let sub = Submenu::new("More Profiles", true);
-        for p in overflow_profiles {
-            let item = MenuItem::new(format_profile_label(p), true, None);
-            actions.insert(item.id().clone(), ActionKind::ConnectProfile(p.id));
-            let _ = sub.append(&item);
-        }
-        let _ = menu.append(&sub);
+        nodes.push(MenuNode::Submenu {
+            label: "More Profiles".to_string(),
+            enabled: controls.can_connect_profiles,
+            items: overflow_profiles.iter().map(build_profile_node).collect(),
+        });
     }
 
-    let _ = menu.append(&PredefinedMenuItem::separator());
+    nodes.push(MenuNode::Separator);
 
-    // Quick VPN controls
-    let reconnect = MenuItem::new("Reconnect", true, None);
-    actions.insert(reconnect.id().clone(), ActionKind::Reconnect);
-    let _ = menu.append(&reconnect);
+    // Group 3: VPN connection controls
+    nodes.push(MenuNode::Item {
+        label: "Connect Fastest Profile".to_string(),
+        enabled: controls.can_connect_best,
+        action: ActionKind::Best,
+    });
+    nodes.push(MenuNode::Item {
+        label: "Reconnect".to_string(),
+        enabled: controls.can_reconnect,
+        action: ActionKind::Reconnect,
+    });
+    nodes.push(MenuNode::Item {
+        label: "Disconnect".to_string(),
+        enabled: controls.can_disconnect,
+        action: ActionKind::Disconnect,
+    });
 
-    let best = MenuItem::new("Connect Best (Lowest Ping)", true, None);
-    actions.insert(best.id().clone(), ActionKind::Best);
-    let _ = menu.append(&best);
+    nodes.push(MenuNode::Separator);
 
-    let check_egress = MenuItem::new("Check Egress Now", true, None);
-    actions.insert(check_egress.id().clone(), ActionKind::CheckEgress);
-    let _ = menu.append(&check_egress);
+    // Group 4: Network diagnostics
+    nodes.push(MenuNode::Item {
+        label: "Check Public IP".to_string(),
+        enabled: true,
+        action: ActionKind::CheckEgress,
+    });
+    nodes.push(MenuNode::Item {
+        label: "Test Profile Pings".to_string(),
+        enabled: controls.can_test_profiles,
+        action: ActionKind::TestLatencies,
+    });
+    nodes.push(MenuNode::Item {
+        label: "Deep Test (Ping, IP & Speed)".to_string(),
+        enabled: controls.can_test_profiles,
+        action: ActionKind::DeepTest,
+    });
 
-    let test_lat = MenuItem::new("Test Profile Latencies", true, None);
-    actions.insert(test_lat.id().clone(), ActionKind::TestLatencies);
-    let _ = menu.append(&test_lat);
+    nodes.push(MenuNode::Separator);
 
-    let deep_test = MenuItem::new("Deep Test (Anti-TSPU Speed)", true, None);
-    actions.insert(deep_test.id().clone(), ActionKind::DeepTest);
-    let _ = menu.append(&deep_test);
+    // Group 5: Guard & Direct mode (paired Pause / Resume)
+    let bypass_parent_label = if let Some(mins) = bypass_mins.filter(|_| !controls.is_direct_mode) {
+        format!("Guard Paused ({mins}m left)")
+    } else if controls.is_direct_mode {
+        "Pause Guard Temporarily (Already Direct)".to_string()
+    } else if !controls.daemon_running {
+        "Pause Guard Temporarily (Services Stopped)".to_string()
+    } else {
+        format!("Pause Guard Temporarily · {AUTH_LABEL}")
+    };
+    nodes.push(MenuNode::Submenu {
+        label: bypass_parent_label,
+        enabled: controls.can_pause_bypass,
+        items: [2u64, 5, 15]
+            .into_iter()
+            .map(|mins| MenuNode::Item {
+                label: format!("Allow Direct for {mins} min"),
+                enabled: controls.can_pause_bypass,
+                action: ActionKind::Bypass(mins),
+            })
+            .collect(),
+    });
 
-    let disconnect = MenuItem::new("Disconnect", true, None);
-    actions.insert(disconnect.id().clone(), ActionKind::Disconnect);
-    let _ = menu.append(&disconnect);
+    let direct_label = if controls.daemon_running {
+        format!("Pause Guard & VPN (Direct Mode) · {AUTH_LABEL}")
+    } else {
+        format!("Emergency Unlock to Direct · {AUTH_LABEL}")
+    };
+    nodes.push(MenuNode::Item {
+        label: direct_label,
+        enabled: controls.can_pause_direct,
+        action: ActionKind::UnlockDirect,
+    });
+    nodes.push(MenuNode::Item {
+        label: format!("Resume Guard & VPN · {AUTH_LABEL}"),
+        enabled: controls.can_lock,
+        action: ActionKind::Lock,
+    });
 
-    let _ = menu.append(&PredefinedMenuItem::separator());
+    nodes.push(MenuNode::Separator);
 
-    // Battle-Card & Diagnostics & Updates
-    let open_dash = MenuItem::new("Open Battle-Card Dashboard", dashboard_url.is_some(), None);
-    actions.insert(open_dash.id().clone(), ActionKind::OpenDashboard);
-    let _ = menu.append(&open_dash);
+    // Group 6: Throne mode (paired GUI / Headless + Restart)
+    nodes.push(MenuNode::Item {
+        label: format!("Switch Throne to GUI · {AUTH_LABEL}"),
+        enabled: controls.can_switch_to_gui,
+        action: ActionKind::SwitchToGui,
+    });
+    nodes.push(MenuNode::Item {
+        label: format!("Switch Throne to Headless · {AUTH_LABEL}"),
+        enabled: controls.can_switch_to_headless,
+        action: ActionKind::SwitchToHeadless,
+    });
+    nodes.push(MenuNode::Item {
+        label: format!("Restart Throne (Headless) · {AUTH_LABEL}"),
+        enabled: controls.can_restart_throne,
+        action: ActionKind::RestartThrone,
+    });
 
-    let copy_diag = MenuItem::new("Copy Diagnostics", true, None);
-    actions.insert(copy_diag.id().clone(), ActionKind::CopyDiag);
-    let _ = menu.append(&copy_diag);
+    nodes.push(MenuNode::Separator);
 
-    let upd_sub = Submenu::new("Updates (Throne & Sentinel)", true);
-    let check_upd = MenuItem::new("Check Updates Now", true, None);
-    actions.insert(check_upd.id().clone(), ActionKind::CheckUpdates);
-    let _ = upd_sub.append(&check_upd);
+    // Group 7: Background services (paired Start / Stop)
+    nodes.push(MenuNode::Item {
+        label: format!("Start Background Services · {AUTH_LABEL}"),
+        enabled: controls.can_start_daemons,
+        action: ActionKind::StartDaemons,
+    });
+    nodes.push(MenuNode::Item {
+        label: format!("Stop Background Services · {AUTH_LABEL}"),
+        enabled: controls.can_stop_daemons,
+        action: ActionKind::StopDaemons,
+    });
 
+    nodes.push(MenuNode::Separator);
+
+    // Group 8: Tools & Updates
+    nodes.push(MenuNode::Item {
+        label: "Open Battle-Card Dashboard".to_string(),
+        enabled: dashboard_ready,
+        action: ActionKind::OpenDashboard,
+    });
+    nodes.push(MenuNode::Item {
+        label: "Copy Diagnostics".to_string(),
+        enabled: true,
+        action: ActionKind::CopyDiag,
+    });
+
+    let mut upd_items = vec![MenuNode::Item {
+        label: "Check for Updates".to_string(),
+        enabled: true,
+        action: ActionKind::CheckUpdates,
+    }];
     let (throne_upd_label, throne_upd_enabled) = match &snap.throne_update {
         Some(u) if u.update_available => (
             format!(
-                "Install Throne {} -> {} [{AUTH_LABEL}]",
+                "Install Throne Update ({} -> {}) · {AUTH_LABEL}",
                 u.current_version, u.latest_version
             ),
             true,
         ),
-        Some(u) => (
-            format!("Throne is up to date ({})", u.current_version),
-            false,
-        ),
-        None => (format!("Install Throne Update [{AUTH_LABEL}]"), true),
+        Some(u) => (format!("Throne Up to Date ({})", u.current_version), false),
+        None => ("Throne Update: Not Checked".to_string(), false),
     };
-    let inst_throne = MenuItem::new(throne_upd_label, throne_upd_enabled, None);
-    actions.insert(inst_throne.id().clone(), ActionKind::InstallThroneUpdate);
-    let _ = upd_sub.append(&inst_throne);
+    upd_items.push(MenuNode::Item {
+        label: throne_upd_label,
+        enabled: throne_upd_enabled,
+        action: ActionKind::InstallThroneUpdate,
+    });
 
     let (sent_upd_label, sent_upd_enabled) = match &snap.sentinel_update {
         Some(u) if u.update_available => (
             format!(
-                "Install Sentinel v{} -> v{}",
+                "Install Sentinel Update (v{} -> v{}) · {AUTH_LABEL}",
                 u.current_version, u.latest_version
             ),
             true,
         ),
         Some(u) => (
-            format!("Sentinel is up to date (v{})", u.current_version),
+            format!("Sentinel Up to Date (v{})", u.current_version),
             false,
         ),
-        None => ("Install Sentinel Update".to_string(), true),
+        None => ("Sentinel Update: Not Checked".to_string(), false),
     };
-    let inst_sent = MenuItem::new(sent_upd_label, sent_upd_enabled, None);
-    actions.insert(inst_sent.id().clone(), ActionKind::InstallSentinelUpdate);
-    let _ = upd_sub.append(&inst_sent);
+    upd_items.push(MenuNode::Item {
+        label: sent_upd_label,
+        enabled: sent_upd_enabled,
+        action: ActionKind::InstallSentinelUpdate,
+    });
 
-    if let Some(u) = &snap.throne_update {
-        let _ = upd_sub.append(&PredefinedMenuItem::separator());
-        let rel = MenuItem::new("Open Throne Release Notes", true, None);
-        actions.insert(
-            rel.id().clone(),
-            ActionKind::OpenReleaseUrl(u.release_url.clone()),
-        );
-        let _ = upd_sub.append(&rel);
-    }
-    let _ = menu.append(&upd_sub);
-
-    let _ = menu.append(&PredefinedMenuItem::separator());
-
-    // Privileged Guard Controls (Touch ID / Polkit / Admin)
-    let bypass_label = if daemon_running {
-        format!("Temporary DIRECT Bypass ({AUTH_LABEL})")
-    } else {
-        "Temporary Bypass (install daemon first)".to_string()
-    };
-    let bypass_sub = Submenu::new(bypass_label, daemon_running);
-    for mins in [2u64, 5, 15] {
-        let item = MenuItem::new(
-            format!("Allow DIRECT traffic for {mins} min"),
-            daemon_running,
-            None,
-        );
-        actions.insert(item.id().clone(), ActionKind::Bypass(mins));
-        let _ = bypass_sub.append(&item);
-    }
-    let _ = menu.append(&bypass_sub);
-
-    let lock = MenuItem::new(
-        format!("Lock & Resume VPN ({AUTH_LABEL})"),
-        daemon_running,
-        None,
-    );
-    actions.insert(lock.id().clone(), ActionKind::Lock);
-    let _ = menu.append(&lock);
-
-    let restart_throne = MenuItem::new(
-        format!("Restart Throne Headless ({AUTH_LABEL})"),
-        daemon_running,
-        None,
-    );
-    actions.insert(restart_throne.id().clone(), ActionKind::RestartThrone);
-    let _ = menu.append(&restart_throne);
-
-    let is_headless = snap
-        .throne
-        .as_ref()
-        .map(|t| t.capabilities.headless)
-        .unwrap_or(false);
-    if is_headless {
-        let to_gui = MenuItem::new(format!("Switch to Throne GUI [{AUTH_LABEL}]"), true, None);
-        actions.insert(to_gui.id().clone(), ActionKind::SwitchToGui);
-        let _ = menu.append(&to_gui);
-    } else {
-        let to_headless = MenuItem::new(
-            format!("Switch to Throne Headless [{AUTH_LABEL}]"),
-            true,
-            None,
-        );
-        actions.insert(to_headless.id().clone(), ActionKind::SwitchToHeadless);
-        let _ = menu.append(&to_headless);
+    if snap.throne_update.is_some() || snap.sentinel_update.is_some() {
+        upd_items.push(MenuNode::Separator);
+        if let Some(u) = &snap.throne_update {
+            upd_items.push(MenuNode::Item {
+                label: "Open Throne Release Notes".to_string(),
+                enabled: true,
+                action: ActionKind::OpenReleaseUrl(u.release_url.clone()),
+            });
+        }
+        if let Some(u) = &snap.sentinel_update {
+            upd_items.push(MenuNode::Item {
+                label: "Open Sentinel Release Notes".to_string(),
+                enabled: true,
+                action: ActionKind::OpenReleaseUrl(u.release_url.clone()),
+            });
+        }
     }
 
-    // Always-enabled DIRECT / emergency escape hatch (works with or without sentineld)
-    let unlock_direct = MenuItem::new(
-        format!("Disable VPN & Guard (Live in DIRECT) [{AUTH_LABEL}]"),
-        true,
-        None,
-    );
-    actions.insert(unlock_direct.id().clone(), ActionKind::UnlockDirect);
-    let _ = menu.append(&unlock_direct);
+    nodes.push(MenuNode::Submenu {
+        label: "Updates".to_string(),
+        enabled: true,
+        items: upd_items,
+    });
 
-    if daemon_running {
-        let stop_all = MenuItem::new(
-            format!("Unload All Daemons (Stop Completely) [{AUTH_LABEL}]"),
-            true,
-            None,
-        );
-        actions.insert(stop_all.id().clone(), ActionKind::StopDaemons);
-        let _ = menu.append(&stop_all);
-    } else {
-        let start_all = MenuItem::new(
-            format!("Start Daemons (Guard + Headless) [{AUTH_LABEL}]"),
-            true,
-            None,
-        );
-        actions.insert(start_all.id().clone(), ActionKind::StartDaemons);
-        let _ = menu.append(&start_all);
+    nodes.push(MenuNode::Separator);
+
+    // Group 9: App exit
+    nodes.push(MenuNode::Item {
+        label: "Quit Throne Sentinel".to_string(),
+        enabled: true,
+        action: ActionKind::Quit,
+    });
+
+    nodes
+}
+
+fn append_nodes_to_submenu(
+    sub: &Submenu,
+    nodes: &[MenuNode],
+    actions: &mut HashMap<MenuId, ActionKind>,
+) {
+    for node in nodes {
+        match node {
+            MenuNode::Label(text) => {
+                let _ = sub.append(&MenuItem::new(text, false, None));
+            }
+            MenuNode::Item {
+                label,
+                enabled,
+                action,
+            } => {
+                let item = MenuItem::new(label, *enabled, None);
+                actions.insert(item.id().clone(), action.clone());
+                let _ = sub.append(&item);
+            }
+            MenuNode::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                let nested = Submenu::new(label, *enabled);
+                append_nodes_to_submenu(&nested, items, actions);
+                let _ = sub.append(&nested);
+            }
+            MenuNode::Separator => {
+                let _ = sub.append(&PredefinedMenuItem::separator());
+            }
+        }
     }
+}
 
-    let _ = menu.append(&PredefinedMenuItem::separator());
+fn build_menu(
+    snap: &AppSnapshot,
+    dashboard_url: Option<&str>,
+) -> (Menu, HashMap<MenuId, ActionKind>) {
+    let spec = build_menu_spec(snap, dashboard_url.is_some());
+    let menu = Menu::new();
+    let mut actions = HashMap::new();
 
-    let quit = MenuItem::new("Quit Throne Sentinel", true, None);
-    actions.insert(quit.id().clone(), ActionKind::Quit);
-    let _ = menu.append(&quit);
+    for node in &spec {
+        match node {
+            MenuNode::Label(text) => {
+                let _ = menu.append(&MenuItem::new(text, false, None));
+            }
+            MenuNode::Item {
+                label,
+                enabled,
+                action,
+            } => {
+                let item = MenuItem::new(label, *enabled, None);
+                actions.insert(item.id().clone(), action.clone());
+                let _ = menu.append(&item);
+            }
+            MenuNode::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                let sub = Submenu::new(label, *enabled);
+                append_nodes_to_submenu(&sub, items, &mut actions);
+                let _ = menu.append(&sub);
+            }
+            MenuNode::Separator => {
+                let _ = menu.append(&PredefinedMenuItem::separator());
+            }
+        }
+    }
 
     (menu, actions)
 }
@@ -871,4 +1023,375 @@ fn main() -> Result<()> {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sentinel_api::types::{ThroneCapabilities, ThroneProfile, ThroneStatus};
+    use sentinel_api::{EgressResult, UpdateCheckResult};
+    use sentinel_core::{DaemonStatus, ipc::unix_now};
+
+    fn sample_profiles() -> Vec<ThroneProfile> {
+        vec![
+            ThroneProfile {
+                id: 1,
+                name: "Relay-Primary".into(),
+                kind: "vless".into(),
+                running: true,
+                latency_ms: 45,
+                ..Default::default()
+            },
+            ThroneProfile {
+                id: 2,
+                name: "Relay-Backup".into(),
+                kind: "vless".into(),
+                running: false,
+                latency_ms: 82,
+                ..Default::default()
+            },
+        ]
+    }
+
+    fn healthy_snapshot() -> AppSnapshot {
+        let profiles = sample_profiles();
+        let active = profiles[0].clone();
+        AppSnapshot {
+            throne: Some(ThroneStatus {
+                version: "1.4.6".into(),
+                state: "running".into(),
+                core: true,
+                tun: true,
+                kill_switch: "armed".into(),
+                last_profile_id: 1,
+                profile: Some(active),
+                capabilities: ThroneCapabilities {
+                    headless: true,
+                    kill_switch: true,
+                    tun: true,
+                },
+                ..Default::default()
+            }),
+            profiles,
+            daemon: Some(DaemonStatus {
+                at: unix_now(),
+                version: APP_VERSION.into(),
+                backend: "macos-pf".into(),
+                active_interface: Some("en0".into()),
+                fallback_active: true,
+                native_guard: Some(true),
+                bypass_until: None,
+                bypass_reason: None,
+                paused_direct: false,
+                coexistence_active: false,
+                coexistence_rules: 0,
+                last_error: None,
+            }),
+            daemon_installed: Some(true),
+            headless_installed: Some(true),
+            egress: Some(EgressResult {
+                ok: true,
+                offline: false,
+                ip: Some("203.0.113.10".into()),
+                loc: Some("DE".into()),
+                colo: Some("FRA".into()),
+                latency_ms: Some(42),
+                endpoint: None,
+                error: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn find_item<'a>(nodes: &'a [MenuNode], target: &ActionKind) -> Option<(&'a str, bool)> {
+        for n in nodes {
+            match n {
+                MenuNode::Item {
+                    label,
+                    enabled,
+                    action,
+                } if action == target => return Some((label.as_str(), *enabled)),
+                MenuNode::Submenu { items, .. } => {
+                    if let Some(found) = find_item(items, target) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn find_submenu<'a>(
+        nodes: &'a [MenuNode],
+        prefix: &str,
+    ) -> Option<(&'a str, bool, &'a [MenuNode])> {
+        for n in nodes {
+            if let MenuNode::Submenu {
+                label,
+                enabled,
+                items,
+            } = n
+            {
+                if label.starts_with(prefix) {
+                    return Some((label.as_str(), *enabled, items.as_slice()));
+                }
+            }
+        }
+        None
+    }
+
+    fn collect_all_labels<'a>(nodes: &'a [MenuNode], out: &mut Vec<&'a str>) {
+        for n in nodes {
+            match n {
+                MenuNode::Label(l) => out.push(l.as_str()),
+                MenuNode::Item { label, .. } => out.push(label.as_str()),
+                MenuNode::Submenu { label, items, .. } => {
+                    out.push(label.as_str());
+                    collect_all_labels(items, out);
+                }
+                MenuNode::Separator => {}
+            }
+        }
+    }
+
+    #[test]
+    fn healthy_locked_headless_disables_active_and_noop_items() {
+        let snap = healthy_snapshot();
+        let spec = build_menu_spec(&snap, true);
+
+        let (p1_label, p1_en) = find_item(&spec, &ActionKind::ConnectProfile(1)).unwrap();
+        assert!(p1_label.starts_with("● "));
+        assert!(!p1_en);
+        let (_, p2_en) = find_item(&spec, &ActionKind::ConnectProfile(2)).unwrap();
+        assert!(p2_en);
+
+        assert!(find_item(&spec, &ActionKind::Best).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::Reconnect).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::Disconnect).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::TestLatencies).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::DeepTest).unwrap().1);
+
+        assert!(!find_item(&spec, &ActionKind::Lock).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::UnlockDirect).unwrap().1);
+        assert!(find_submenu(&spec, "Pause Guard Temporarily").unwrap().1);
+
+        assert!(!find_item(&spec, &ActionKind::SwitchToHeadless).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::SwitchToGui).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::RestartThrone).unwrap().1);
+
+        assert!(!find_item(&spec, &ActionKind::StartDaemons).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::StopDaemons).unwrap().1);
+
+        let sep_count = spec
+            .iter()
+            .filter(|n| matches!(n, MenuNode::Separator))
+            .count();
+        assert!(sep_count >= 7, "expected visual group separators");
+    }
+
+    #[test]
+    fn disconnected_throne_disables_disconnect_and_clears_active_dot() {
+        let mut snap = healthy_snapshot();
+        if let Some(st) = &mut snap.throne {
+            st.state = "disconnected".into();
+            st.core = false;
+            st.last_profile_id = 1;
+        }
+        let spec = build_menu_spec(&snap, true);
+        assert!(!find_item(&spec, &ActionKind::Disconnect).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::Reconnect).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::Best).unwrap().1);
+        let (p1_label, p1_en) = find_item(&spec, &ActionKind::ConnectProfile(1)).unwrap();
+        assert!(!p1_label.starts_with("● "));
+        assert!(p1_en);
+
+        snap.throne.as_mut().unwrap().last_profile_id = 0;
+        let spec2 = build_menu_spec(&snap, true);
+        assert!(!find_item(&spec2, &ActionKind::Reconnect).unwrap().1);
+    }
+
+    #[test]
+    fn degraded_or_disarmed_state_re_enables_resume_guard() {
+        let mut s1 = healthy_snapshot();
+        s1.throne.as_mut().unwrap().degraded = Some("dns leak".into());
+        assert!(
+            find_item(&build_menu_spec(&s1, true), &ActionKind::Lock)
+                .unwrap()
+                .1
+        );
+
+        let mut s2 = healthy_snapshot();
+        s2.throne.as_mut().unwrap().kill_switch = "disarmed".into();
+        assert!(
+            find_item(&build_menu_spec(&s2, true), &ActionKind::Lock)
+                .unwrap()
+                .1
+        );
+
+        let mut s3 = healthy_snapshot();
+        s3.throne.as_mut().unwrap().tun = false;
+        assert!(
+            find_item(&build_menu_spec(&s3, true), &ActionKind::Lock)
+                .unwrap()
+                .1
+        );
+
+        let mut s4 = healthy_snapshot();
+        s4.daemon.as_mut().unwrap().fallback_active = false;
+        assert!(
+            find_item(&build_menu_spec(&s4, true), &ActionKind::Lock)
+                .unwrap()
+                .1
+        );
+    }
+
+    #[test]
+    fn direct_mode_disables_repeat_direct_and_temp_bypass() {
+        let mut snap = healthy_snapshot();
+        let ds = snap.daemon.as_mut().unwrap();
+        ds.paused_direct = true;
+        ds.fallback_active = false;
+        let st = snap.throne.as_mut().unwrap();
+        st.kill_switch = "disarmed".into();
+        st.tun = false;
+
+        let spec = build_menu_spec(&snap, true);
+        assert!(!find_item(&spec, &ActionKind::UnlockDirect).unwrap().1);
+        assert!(!find_submenu(&spec, "Pause Guard Temporarily").unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::Bypass(5)).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::Lock).unwrap().1);
+
+        snap.throne.as_mut().unwrap().kill_switch = "armed".into();
+        let spec2 = build_menu_spec(&snap, true);
+        assert!(find_item(&spec2, &ActionKind::UnlockDirect).unwrap().1);
+    }
+
+    #[test]
+    fn timed_bypass_disables_repeat_bypass_and_enables_lock_and_direct() {
+        let mut snap = healthy_snapshot();
+        let ds = snap.daemon.as_mut().unwrap();
+        ds.bypass_until = Some(unix_now() + 180);
+        ds.fallback_active = false;
+
+        let spec = build_menu_spec(&snap, true);
+        let (lbl, en, _) = find_submenu(&spec, "Guard Paused").unwrap();
+        assert!(lbl.contains("3m left"));
+        assert!(!en);
+        assert!(!find_item(&spec, &ActionKind::Bypass(2)).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::Lock).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::UnlockDirect).unwrap().1);
+    }
+
+    #[test]
+    fn unreachable_throne_disables_throne_actions_but_keeps_recovery_open() {
+        let mut snap = healthy_snapshot();
+        snap.throne = None;
+        let spec = build_menu_spec(&snap, true);
+
+        assert!(!find_item(&spec, &ActionKind::ConnectProfile(1)).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::Best).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::Reconnect).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::Disconnect).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::TestLatencies).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::DeepTest).unwrap().1);
+
+        assert!(find_item(&spec, &ActionKind::RestartThrone).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::SwitchToGui).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::SwitchToHeadless).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::UnlockDirect).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::StopDaemons).unwrap().1);
+    }
+
+    #[test]
+    fn stopped_services_vs_not_installed_keeps_emergency_direct() {
+        let mut snap = healthy_snapshot();
+        snap.throne = None;
+        snap.daemon = None;
+        snap.daemon_installed = Some(true);
+        let spec = build_menu_spec(&snap, true);
+
+        let mut labels = Vec::new();
+        collect_all_labels(&spec, &mut labels);
+        assert!(labels.contains(&"Guard: Stopped"));
+        assert!(find_item(&spec, &ActionKind::StartDaemons).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::StopDaemons).unwrap().1);
+        let (emerg_lbl, emerg_en) = find_item(&spec, &ActionKind::UnlockDirect).unwrap();
+        assert!(emerg_lbl.starts_with("Emergency Unlock to Direct"));
+        assert!(emerg_en);
+
+        snap.daemon_installed = Some(false);
+        let spec2 = build_menu_spec(&snap, true);
+        let mut labels2 = Vec::new();
+        collect_all_labels(&spec2, &mut labels2);
+        assert!(labels2.iter().any(|l| l.contains("Not Installed")));
+        assert!(!find_item(&spec2, &ActionKind::StartDaemons).unwrap().1);
+    }
+
+    #[test]
+    fn gui_mode_disables_switch_to_gui_and_restart_headless() {
+        let mut snap = healthy_snapshot();
+        snap.throne.as_mut().unwrap().capabilities.headless = false;
+        let spec = build_menu_spec(&snap, true);
+
+        assert!(!find_item(&spec, &ActionKind::SwitchToGui).unwrap().1);
+        assert!(!find_item(&spec, &ActionKind::RestartThrone).unwrap().1);
+        assert!(find_item(&spec, &ActionKind::SwitchToHeadless).unwrap().1);
+    }
+
+    #[test]
+    fn updates_auth_consistency_and_fingerprint_sensitivity() {
+        let mut snap = healthy_snapshot();
+        let spec0 = build_menu_spec(&snap, true);
+        assert!(
+            !find_item(&spec0, &ActionKind::InstallThroneUpdate)
+                .unwrap()
+                .1
+        );
+        assert!(
+            !find_item(&spec0, &ActionKind::InstallSentinelUpdate)
+                .unwrap()
+                .1
+        );
+
+        snap.throne_update = Some(UpdateCheckResult {
+            repo: "throneproj/Throne".into(),
+            current_version: "1.4.6".into(),
+            latest_version: "1.4.7".into(),
+            update_available: true,
+            release_url: "https://github.com/throneproj/Throne/releases/tag/1.4.7".into(),
+            asset: None,
+        });
+        snap.sentinel_update = Some(UpdateCheckResult {
+            repo: "websanya/throne-sentinel".into(),
+            current_version: "0.2.0".into(),
+            latest_version: "0.3.0".into(),
+            update_available: true,
+            release_url: "https://github.com/websanya/throne-sentinel/releases/tag/v0.3.0".into(),
+            asset: None,
+        });
+
+        let spec = build_menu_spec(&snap, true);
+        let (t_lbl, t_en) = find_item(&spec, &ActionKind::InstallThroneUpdate).unwrap();
+        let (s_lbl, s_en) = find_item(&spec, &ActionKind::InstallSentinelUpdate).unwrap();
+        assert!(t_en && t_lbl.contains(&format!("· {AUTH_LABEL}")));
+        assert!(s_en && s_lbl.contains(&format!("· {AUTH_LABEL}")));
+
+        let mut labels = Vec::new();
+        collect_all_labels(&spec, &mut labels);
+        for lbl in labels {
+            assert!(
+                !lbl.contains(&format!("[{AUTH_LABEL}]"))
+                    && !lbl.contains(&format!("({AUTH_LABEL})")),
+                "inconsistent auth suffix format in label: {lbl}"
+            );
+        }
+
+        let fp1 = menu_fingerprint(&snap, true);
+        snap.egress.as_mut().unwrap().latency_ms = Some(99);
+        assert_eq!(fp1, menu_fingerprint(&snap, true));
+
+        snap.throne.as_mut().unwrap().degraded = Some("stall".into());
+        assert_ne!(fp1, menu_fingerprint(&snap, true));
+    }
 }
