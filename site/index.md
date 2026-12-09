@@ -36,8 +36,8 @@ Homebrew builds include the packaged feature, so throne-sentinel self-update del
 ### GitHub Releases
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/throne-sentinel-v0.1.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
@@ -97,7 +97,7 @@ External coexistence files and hooks must be regular non-symlink files owned by 
 | Version | Platform and scope | Status |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI | Released |
-| `v0.2.0` | macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives | In main |
+| `v0.2.0` | macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives | Current |
 | `v0.3.0` | Linux: nftables inet table throne_sentinel, systemd units, polkit elevation, .deb and .rpm packages | Planned |
 | `v0.4.0` | Windows: Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet and Scoop packages | Planned |
 | `v1.0.0` | Native gpui desktop window replacing the temporary localhost web UI, signed installers, full 3-OS parity | Planned |

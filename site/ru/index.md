@@ -36,8 +36,8 @@ sudo throne-sentinel verify
 ### Релизы GitHub
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/throne-sentinel-v0.1.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
@@ -97,7 +97,7 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 | Версия | Платформа и состав | Статус |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI | Выпущена |
-| `v0.2.0` | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | В main |
+| `v0.2.0` | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Текущая |
 | `v0.3.0` | Linux: таблица nftables throne_sentinel, юниты systemd, повышение прав через polkit, пакеты .deb и .rpm | В планах |
 | `v0.4.0` | Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop | В планах |
 | `v1.0.0` | Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |

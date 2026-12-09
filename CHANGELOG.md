@@ -4,7 +4,9 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-09
+
+macOS production release with dynamic WAN interface tracking, Throne upgrade contract verification, layered config isolation, prebuilt Homebrew tap packages, and bilingual documentation.
 
 ### Added
 

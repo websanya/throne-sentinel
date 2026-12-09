@@ -48,7 +48,7 @@ For the full privilege boundary diagram, wire protocol, PF anchor order, and upd
 | Version | Scope | Status |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Released |
-| `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | In progress on `main` |
+| `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Current |
 | `v0.3.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit` + `.deb`/`.rpm`) | Planned |
 | `v0.4.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC + WinGet/Scoop) | Planned |
 | `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, signed installers, full 3-OS release parity | Planned |
@@ -72,7 +72,7 @@ Homebrew installs `throne-sentinel`, `throne-sentineld`, and `throne-sentinel-tr
 
 ### GitHub Releases (standalone binaries)
 
-Download `throne-sentinel-v0.1.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.1.0-macos-amd64.zip` (Intel) from the Releases page and verify it against `SHA256SUMS.txt`:
+Download `throne-sentinel-v0.2.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.2.0-macos-amd64.zip` (Intel) from the Releases page and verify it against `SHA256SUMS.txt`:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
