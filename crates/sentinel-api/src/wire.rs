@@ -36,15 +36,13 @@ impl ThroneKey {
         let decoded = URL_SAFE_NO_PAD
             .decode(trimmed.as_bytes())
             .context("invalid Throne API key (expected 43-char base64url without padding)")?;
-        if decoded.len() != KEY_SIZE {
-            bail!(
+        let bytes: [u8; KEY_SIZE] = decoded.try_into().map_err(|v: Vec<u8>| {
+            anyhow!(
                 "invalid Throne API key length: got {} bytes, expected {}",
-                decoded.len(),
+                v.len(),
                 KEY_SIZE
-            );
-        }
-        let mut bytes = [0u8; KEY_SIZE];
-        bytes.copy_from_slice(&decoded);
+            )
+        })?;
         Ok(Self { bytes })
     }
 
@@ -122,10 +120,8 @@ pub fn derive_session_keys(
 }
 
 pub(crate) fn make_nonce(counter: u64) -> [u8; 12] {
-    let be = counter.to_be_bytes();
-    [
-        0, 0, 0, 0, be[0], be[1], be[2], be[3], be[4], be[5], be[6], be[7],
-    ]
+    let full = u128::from(counter).to_be_bytes();
+    full[4..16].try_into().expect("12-byte nonce slice")
 }
 
 pub struct WireConn {
@@ -246,17 +242,22 @@ impl WireConn {
 mod tests {
     use super::*;
 
+    fn random_test_array<const N: usize>() -> [u8; N] {
+        let mut rng = rand::rng();
+        std::array::from_fn(|_| rng.next_u32() as u8)
+    }
+
     #[test]
     fn key_redacts_on_debug() {
-        let k = ThroneKey::from_raw([7u8; 32]);
+        let k = ThroneKey::from_raw(random_test_array::<32>());
         assert_eq!(format!("{k:?}"), "ThroneKey(redacted)");
     }
 
     #[test]
     fn session_key_derivation_is_distinct_per_direction() {
-        let k = [0x11u8; 32];
-        let s = [0x22u8; 16];
-        let c = [0x33u8; 16];
+        let k = random_test_array::<32>();
+        let s = random_test_array::<16>();
+        let c = random_test_array::<16>();
         let (c2s, s2c) = derive_session_keys(&k, &s, &c);
         assert_ne!(c2s, s2c);
         assert_eq!(c2s.len(), 32);
@@ -264,9 +265,9 @@ mod tests {
 
     #[test]
     fn aead_roundtrip_matches_protocol() {
-        let k = [0x42u8; 32];
-        let s = [0x01u8; 16];
-        let c = [0x02u8; 16];
+        let k = random_test_array::<32>();
+        let s = random_test_array::<16>();
+        let c = random_test_array::<16>();
         let (k_c2s, _) = derive_session_keys(&k, &s, &c);
         let cipher = ChaCha20Poly1305::new_from_slice(&k_c2s).unwrap();
         let msg = br#"{"method":"GET","path":"/v1/status"}"#;

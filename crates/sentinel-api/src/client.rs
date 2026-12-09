@@ -406,7 +406,10 @@ mod tests {
 
     #[test]
     fn mock_throne_api_status_profiles_fake_green_and_tests() {
-        let key_bytes = [0x5Au8; 32];
+        use rand::RngCore;
+
+        let mut rng = rand::rng();
+        let key_bytes: [u8; 32] = std::array::from_fn(|_| rng.next_u32() as u8);
         let addr = start_mock_throne_server(key_bytes, 4);
         let client = ThroneClient::new(&addr, ThroneKey::from_raw(key_bytes));
 
@@ -426,7 +429,9 @@ mod tests {
         assert_eq!(job.kind, "speed");
 
         // Wrong key must fail authentication cleanly
-        let bad_client = ThroneClient::new(&addr, ThroneKey::from_raw([0xFFu8; 32]));
+        let mut wrong_key = key_bytes;
+        wrong_key[0] ^= 0xFF;
+        let bad_client = ThroneClient::new(&addr, ThroneKey::from_raw(wrong_key));
         assert!(bad_client.status().is_err());
     }
 }
