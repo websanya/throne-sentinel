@@ -157,6 +157,7 @@ fn resolve_live_proxy_addr(cfg: &SentinelConfig) -> String {
 /// Evaluates the post-upgrade Throne compatibility contract before accepting an upgrade.
 /// Fails closed (triggering automatic `.prev` rollback) if any required capability,
 /// tunnel/kill-switch invariant, native PF anchor, or live egress check regresses.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn evaluate_upgrade_contract(
     status: &ThroneStatus,
     expect_headless: bool,
