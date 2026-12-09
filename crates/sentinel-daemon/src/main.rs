@@ -162,6 +162,7 @@ impl SharedState {
                     at: now,
                     version: APP_VERSION.to_string(),
                     backend: backend_name,
+                    active_interface: snap.active_interface,
                     fallback_active: snap.fallback_active,
                     native_guard: snap.native_guard,
                     bypass_until: self.bypass_until,
@@ -181,6 +182,7 @@ impl SharedState {
                         at: now,
                         version: APP_VERSION.to_string(),
                         backend: backend_name,
+                        active_interface: self.last_status.active_interface.clone(),
                         fallback_active: false,
                         native_guard: None,
                         bypass_until: self.bypass_until,
@@ -413,7 +415,7 @@ fn handle_request(
         }
         ControlRequest::ReloadConfig => {
             let path = lock_state(state).cfg_path.clone();
-            match SentinelConfig::load(path.as_deref()) {
+            match SentinelConfig::load_for_daemon(path.as_deref()) {
                 Ok(new_cfg) => {
                     let mut guard = lock_state(state);
                     guard.cfg = new_cfg;
@@ -606,7 +608,7 @@ fn start_unix_control_server(
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let cfg = SentinelConfig::load(args.config.as_deref())?;
+    let cfg = SentinelConfig::load_for_daemon(args.config.as_deref())?;
     let fw = create_platform_backend();
 
     if args.print_rules {
@@ -621,6 +623,7 @@ fn main() -> Result<()> {
         at: unix_now(),
         version: APP_VERSION.to_string(),
         backend: fw.backend_name().to_string(),
+        active_interface: None,
         fallback_active: false,
         native_guard: None,
         bypass_until: None,
@@ -669,6 +672,7 @@ mod tests {
         ensure_calls: Arc<AtomicUsize>,
         flushed_native: Arc<AtomicUsize>,
         last_bypass: Arc<Mutex<Option<bool>>>,
+        active_iface: Arc<Mutex<String>>,
     }
 
     impl MockFw {
@@ -678,6 +682,7 @@ mod tests {
                 ensure_calls: Arc::new(AtomicUsize::new(0)),
                 flushed_native: Arc::new(AtomicUsize::new(0)),
                 last_bypass: Arc::new(Mutex::new(None)),
+                active_iface: Arc::new(Mutex::new("en0".to_string())),
             }
         }
     }
@@ -701,11 +706,13 @@ mod tests {
             if self.fail_next.load(Ordering::SeqCst) {
                 anyhow::bail!("simulated pfctl failure");
             }
+            let iface = self.active_iface.lock().unwrap().clone();
             Ok(GuardSnapshot {
                 fallback_active: !bypass_active,
                 native_guard: Some(!bypass_active),
                 coexistence_active: false,
                 coexistence_rules: 0,
+                active_interface: Some(iface),
             })
         }
 
@@ -723,25 +730,33 @@ mod tests {
         disarm_calls: AtomicUsize,
         rearm_calls: AtomicUsize,
         restart_calls: AtomicUsize,
+        rpc_delay: Duration,
     }
 
     impl MockThroneHook {
-        fn new() -> Self {
+        fn with_delay(rpc_delay: Duration) -> Self {
             Self {
                 disarm_calls: AtomicUsize::new(0),
                 rearm_calls: AtomicUsize::new(0),
                 restart_calls: AtomicUsize::new(0),
+                rpc_delay,
             }
         }
     }
 
     impl ThroneHook for MockThroneHook {
         fn disarm_for_bypass(&self, _cfg: &SentinelConfig) -> bool {
+            if !self.rpc_delay.is_zero() {
+                thread::sleep(self.rpc_delay);
+            }
             self.disarm_calls.fetch_add(1, Ordering::SeqCst);
             true
         }
 
         fn rearm_after_bypass(&self, _cfg: &SentinelConfig, _ks: bool, _tun: bool) {
+            if !self.rpc_delay.is_zero() {
+                thread::sleep(self.rpc_delay);
+            }
             self.rearm_calls.fetch_add(1, Ordering::SeqCst);
         }
 
@@ -751,22 +766,25 @@ mod tests {
         }
     }
 
-    fn make_test_state(
-        dir: &Path,
-    ) -> (
-        Arc<Mutex<SharedState>>,
-        Arc<AtomicBool>,
-        Arc<MockThroneHook>,
-    ) {
+    struct TestHarness {
+        state: Arc<Mutex<SharedState>>,
+        fail_flag: Arc<AtomicBool>,
+        active_iface: Arc<Mutex<String>>,
+        hook: Arc<MockThroneHook>,
+    }
+
+    fn make_test_state_full(dir: &Path, rpc_delay: Duration) -> TestHarness {
         let mut cfg = SentinelConfig::default();
         cfg.sentinel.status_file = dir.join("status.json").to_string_lossy().to_string();
         cfg.sentinel.control_socket = dir.join("control.sock").to_string_lossy().to_string();
         let fw = MockFw::new();
         let fail_flag = Arc::clone(&fw.fail_next);
+        let active_iface = Arc::clone(&fw.active_iface);
         let initial_status = DaemonStatus {
             at: 0,
             version: APP_VERSION.to_string(),
             backend: "mock-fw".to_string(),
+            active_interface: None,
             fallback_active: false,
             native_guard: None,
             bypass_until: None,
@@ -787,7 +805,23 @@ mod tests {
             last_status: initial_status,
             fw: Box::new(fw),
         }));
-        (state, fail_flag, Arc::new(MockThroneHook::new()))
+        TestHarness {
+            state,
+            fail_flag,
+            active_iface,
+            hook: Arc::new(MockThroneHook::with_delay(rpc_delay)),
+        }
+    }
+
+    fn make_test_state(
+        dir: &Path,
+    ) -> (
+        Arc<Mutex<SharedState>>,
+        Arc<AtomicBool>,
+        Arc<MockThroneHook>,
+    ) {
+        let h = make_test_state_full(dir, Duration::ZERO);
+        (h.state, h.fail_flag, h.hook)
     }
 
     #[test]
@@ -894,5 +928,116 @@ mod tests {
         let resp2: ControlResponse = serde_json::from_str(line2.trim()).unwrap();
         assert!(!resp2.ok);
         assert!(resp2.message.contains("exceeds"));
+    }
+
+    #[test]
+    fn stress_repeated_pf_and_throne_recovery_with_wan_switching() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_test_state_full(dir.path(), Duration::ZERO);
+        let (state, fail_flag, active_iface, hook) = (h.state, h.fail_flag, h.active_iface, h.hook);
+
+        // Initial reconcile on Wi-Fi en0
+        let st = reconcile_with_hook(&state, hook.as_ref());
+        assert!(st.fallback_active);
+        assert_eq!(st.active_interface.as_deref(), Some("en0"));
+        assert!(st.last_error.is_none());
+
+        // Simulate dock/sleep-wake transitions with transient PF failures and Throne restarts
+        for (cycle, target_iface) in ["en5", "en7", "en0", "en5"].into_iter().enumerate() {
+            *active_iface.lock().unwrap() = target_iface.to_string();
+
+            // Inject transient pfctl error on dock transition
+            fail_flag.store(true, Ordering::SeqCst);
+            let err_st = reconcile_with_hook(&state, hook.as_ref());
+            assert!(!err_st.fallback_active);
+            assert!(err_st.last_error.is_some());
+
+            // Recover on next tick -> must report new WAN interface and clear error
+            fail_flag.store(false, Ordering::SeqCst);
+            let rec_st = reconcile_with_hook(&state, hook.as_ref());
+            assert!(rec_st.fallback_active);
+            assert!(rec_st.last_error.is_none());
+            assert_eq!(rec_st.active_interface.as_deref(), Some(target_iface));
+
+            // Restart Throne headless on alternating cycles
+            if cycle % 2 == 0 {
+                let r = handle_request(&state, hook.as_ref(), ControlRequest::RestartThrone);
+                assert!(r.ok);
+                assert_eq!(
+                    r.status.unwrap().active_interface.as_deref(),
+                    Some(target_iface)
+                );
+            }
+        }
+        assert_eq!(hook.restart_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stress_concurrent_unix_control_socket_under_slow_throne_rpc() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_test_state_full(dir.path(), Duration::from_millis(120));
+        let (state, hook) = (h.state, h.hook);
+        let sock = dir.path().join("stress.sock");
+        // SAFETY: `geteuid` is an infallible POSIX getter with no pointer arguments.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let my_uid = unsafe { libc::geteuid() };
+
+        start_unix_control_server(
+            sock.to_string_lossy().to_string(),
+            Arc::clone(&state),
+            hook.clone(),
+            my_uid,
+        )
+        .unwrap();
+
+        let started = Instant::now();
+        let mut handles = Vec::new();
+        for idx in 0..20usize {
+            let sock_p = sock.clone();
+            handles.push(thread::spawn(move || -> ControlResponse {
+                let mut s = UnixStream::connect(&sock_p).unwrap();
+                let payload = match idx % 4 {
+                    0 => r#"{"cmd":"bypass","duration_secs":120,"reason":"stress"}"#,
+                    1 => r#"{"cmd":"status"}"#,
+                    2 => r#"{"cmd":"ping"}"#,
+                    _ => r#"{"cmd":"lock"}"#,
+                };
+                writeln!(s, "{payload}").unwrap();
+                s.flush().unwrap();
+                let mut line = String::new();
+                BufReader::new(s).read_line(&mut line).unwrap();
+                serde_json::from_str::<ControlResponse>(line.trim()).unwrap()
+            }));
+        }
+
+        let mut ok_count = 0usize;
+        for h in handles {
+            let resp = h.join().unwrap();
+            if resp.ok {
+                ok_count += 1;
+            } else {
+                // Only bounded concurrency rejection is expected under heavy burst
+                assert!(
+                    resp.message.contains("too many concurrent"),
+                    "unexpected error under concurrent load: {}",
+                    resp.message
+                );
+            }
+        }
+        assert!(ok_count >= 12, "too few requests succeeded: {ok_count}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "concurrent control stress test stalled: {:?}",
+            started.elapsed()
+        );
+
+        // Final Lock guarantees deterministic fail-closed state
+        let final_resp = handle_request(&state, hook.as_ref(), ControlRequest::Lock);
+        assert!(final_resp.ok);
+        assert!(final_resp.status.unwrap().fallback_active);
     }
 }

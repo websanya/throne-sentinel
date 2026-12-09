@@ -6,6 +6,8 @@ pub struct DaemonStatus {
     pub at: i64,
     pub version: String,
     pub backend: String,
+    #[serde(default)]
+    pub active_interface: Option<String>,
     pub fallback_active: bool,
     pub native_guard: Option<bool>,
     pub bypass_until: Option<i64>,

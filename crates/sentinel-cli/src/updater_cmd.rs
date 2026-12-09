@@ -2,10 +2,11 @@
 use crate::daemon_ipc::{invoke_elevated_self, is_root, send_control_request};
 use anyhow::{Context, Result, bail};
 use sentinel_api::{
-    ThroneClient, UpdateCheckResult, check_github_update, download_verified_asset, extract_zip_safe,
+    EgressResult, ThroneClient, ThroneStatus, UpdateCheckResult, check_github_update,
+    download_verified_asset, effective_proxy_addr, extract_zip_safe,
 };
 #[cfg(target_os = "macos")]
-use sentinel_api::{inspect_zip_safe, probe_egress};
+use sentinel_api::{inspect_zip_safe, probe_egress_with_endpoints};
 #[cfg(target_os = "macos")]
 use sentinel_core::ControlRequest;
 use sentinel_core::{APP_VERSION, SentinelConfig, config::is_safe_username};
@@ -148,8 +149,93 @@ pub fn detect_installed_throne_version(cfg: &SentinelConfig) -> String {
     "unknown".to_string()
 }
 
+fn resolve_live_proxy_addr(cfg: &SentinelConfig) -> String {
+    let st = ThroneClient::from_config(cfg).and_then(|c| c.status()).ok();
+    effective_proxy_addr(cfg, st.as_ref())
+}
+
+/// Evaluates the post-upgrade Throne compatibility contract before accepting an upgrade.
+/// Fails closed (triggering automatic `.prev` rollback) if any required capability,
+/// tunnel/kill-switch invariant, native PF anchor, or live egress check regresses.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn evaluate_upgrade_contract(
+    status: &ThroneStatus,
+    expect_headless: bool,
+    expect_running: bool,
+    native_guard_present: Option<bool>,
+    egress: Option<&EgressResult>,
+) -> Result<()> {
+    if status.version.trim().is_empty() {
+        bail!("Throne /v1/status returned empty version");
+    }
+    if expect_headless && !status.capabilities.headless {
+        bail!("upgraded Throne missing capabilities.headless=true");
+    }
+    if let Some(err) = status.kill_switch_error.as_deref() {
+        if !err.trim().is_empty() {
+            bail!("upgraded Throne reported kill_switch_error: {err}");
+        }
+    }
+    if expect_running {
+        if !status.core || status.state != "running" {
+            bail!(
+                "upgraded Throne tunnel is not active (state={}, core={})",
+                status.state,
+                status.core
+            );
+        }
+        if status.kill_switch != "armed" {
+            bail!(
+                "upgraded Throne kill_switch is '{}' (expected 'armed')",
+                status.kill_switch
+            );
+        }
+        if native_guard_present == Some(false) {
+            bail!("upgraded Throne did not arm native PF anchor 000.throne-guard.*");
+        }
+        if let Some(eg) = egress {
+            if !eg.offline && !eg.ok {
+                bail!(
+                    "upgraded Throne failed live egress verification: {}",
+                    eg.error.as_deref().unwrap_or("unknown error")
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn check_native_guard_anchor() -> Option<bool> {
+    let out = Command::new("/sbin/pfctl")
+        .args(["-a", "com.apple", "-s", "Anchors"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let anchors = String::from_utf8_lossy(&out.stdout);
+    for line in anchors.lines() {
+        let name = line.trim();
+        if name.starts_with("com.apple/000.throne-guard.") {
+            if let Ok(rules) = Command::new("/sbin/pfctl")
+                .args(["-a", name, "-s", "rules"])
+                .output()
+            {
+                if rules.status.success()
+                    && !String::from_utf8_lossy(&rules.stdout).trim().is_empty()
+                {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    Some(false)
+}
+
 pub fn run_check_updates(cfg: &SentinelConfig, json_out: bool) -> Result<()> {
-    let proxy = Some(cfg.throne.proxy_addr.as_str());
+    let live_proxy = resolve_live_proxy_addr(cfg);
+    let proxy = Some(live_proxy.as_str());
     let throne_cur = detect_installed_throne_version(cfg);
 
     let throne_res = check_github_update(&cfg.throne.github_repo, &throne_cur, proxy);
@@ -288,7 +374,8 @@ pub fn run_update_throne(
     }
     let _ = (gui_auth, config_path);
 
-    let proxy = Some(cfg.throne.proxy_addr.as_str());
+    let live_proxy = resolve_live_proxy_addr(cfg);
+    let proxy = Some(live_proxy.as_str());
     let cur = detect_installed_throne_version(cfg);
     println!("Checking {} (current: {cur})...", cfg.throne.github_repo);
 
@@ -330,10 +417,7 @@ pub fn run_update_throne(
     let stage_dir = tmp_dir.path().join("stage");
     std::fs::create_dir_all(&stage_dir)?;
 
-    println!(
-        "Downloading {} via {}...",
-        asset.name, cfg.throne.proxy_addr
-    );
+    println!("Downloading {} via {}...", asset.name, live_proxy);
     let sha = download_verified_asset(&asset, &zip_path, proxy)?;
     println!("Verified SHA-256: {sha}");
 
@@ -486,8 +570,17 @@ fn upgrade_throne_macos(
     let backup_app = PathBuf::from(format!("{}.prev", cfg.throne.app_path));
     let headless_loaded = is_headless_launchdaemon_loaded();
 
+    // Capture pre-upgrade active session so we can enforce full tunnel + guard recovery
+    let mut was_running = false;
+    let mut prev_profile_id: Option<i64> = None;
+    let mut prev_tun = true;
     println!("Stopping Throne cleanly (fail-closed fallback guard remains armed)...");
     if let Ok(client) = ThroneClient::from_config(cfg) {
+        if let Ok(st) = client.status() {
+            was_running = st.state == "running" && st.core;
+            prev_profile_id = st.profile.map(|p| p.id);
+            prev_tun = st.tun;
+        }
         let _ = client.shutdown();
     }
     thread::sleep(Duration::from_secs(2));
@@ -532,36 +625,109 @@ fn upgrade_throne_macos(
         launch_gui_throne(cfg, &target_app);
     }
 
-    let deadline = Instant::now() + Duration::from_secs(25);
-    let mut verified_version: Option<String> = None;
-    while Instant::now() < deadline {
+    // 1. Wait up to 25s for the upgraded Throne API to come online
+    let api_deadline = Instant::now() + Duration::from_secs(25);
+    let mut initial_status: Option<ThroneStatus> = None;
+    while Instant::now() < api_deadline {
         thread::sleep(Duration::from_secs(2));
         if let Ok(client) = ThroneClient::from_config(cfg) {
             if let Ok(st) = client.status() {
-                if !st.version.is_empty() {
-                    verified_version = Some(st.version);
+                if !st.version.trim().is_empty() {
+                    initial_status = Some(st);
                     break;
                 }
             }
         }
     }
 
-    match verified_version {
-        Some(v) => {
-            println!("Throne upgraded to v{v}");
-            let egress = probe_egress(Some(&cfg.throne.proxy_addr));
-            if egress.ok {
-                println!(
-                    "Egress verified: {} ({}, {}ms)",
-                    egress.ip.unwrap_or_default(),
-                    egress.loc.unwrap_or_default(),
-                    egress.latency_ms.unwrap_or(0)
-                );
+    // 2. If a profile was active before upgrade and bootStart has not resumed it yet, resume explicitly
+    if was_running {
+        if let Some(ref st) = initial_status {
+            if let Ok(client) = ThroneClient::from_config(cfg) {
+                if st.kill_switch != "armed" {
+                    let _ = client.set_kill_switch(true);
+                }
+                if st.state != "running" || !st.core {
+                    if let Some(pid) = prev_profile_id {
+                        let _ = client.connect_profile(pid, false);
+                    } else {
+                        let _ = client.connect_last(false);
+                    }
+                }
+                if prev_tun && !st.tun {
+                    let _ = client.set_tun(true);
+                }
+            }
+        }
+    }
+
+    // 3. Verify full compatibility contract (API + headless capability + kill_switch + PF anchor + egress)
+    let mut verified: Option<(ThroneStatus, Option<EgressResult>)> = None;
+    let mut last_failure = String::from("upgraded Throne API did not respond within 25s");
+
+    if initial_status.is_some() {
+        let contract_deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < contract_deadline {
+            match ThroneClient::from_config(cfg).and_then(|c| c.status()) {
+                Ok(st) => {
+                    let native_guard = check_native_guard_anchor();
+                    let egress = if was_running {
+                        let proxy = effective_proxy_addr(cfg, Some(&st));
+                        Some(probe_egress_with_endpoints(
+                            Some(&proxy),
+                            &cfg.throne.egress_endpoints,
+                        ))
+                    } else {
+                        None
+                    };
+                    match evaluate_upgrade_contract(
+                        &st,
+                        headless_loaded,
+                        was_running,
+                        native_guard,
+                        egress.as_ref(),
+                    ) {
+                        Ok(()) => {
+                            verified = Some((st, egress));
+                            break;
+                        }
+                        Err(e) => {
+                            last_failure = e.to_string();
+                        }
+                    }
+                }
+                Err(e) => {
+                    last_failure = format!("Throne API status error: {e}");
+                }
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    match verified {
+        Some((st, egress_opt)) => {
+            println!(
+                "Throne upgraded to v{} (contract PASS: headless={}, state={}, kill_switch={})",
+                st.version, st.capabilities.headless, st.state, st.kill_switch
+            );
+            if let Some(egress) = egress_opt {
+                if egress.ok {
+                    println!(
+                        "Egress verified: {} ({}, {}ms)",
+                        egress.ip.unwrap_or_default(),
+                        egress.loc.unwrap_or_else(|| "-".into()),
+                        egress.latency_ms.unwrap_or(0)
+                    );
+                } else if egress.offline {
+                    println!("Egress check skipped (network offline)");
+                }
             }
             Ok(())
         }
         None => {
-            eprintln!("ERROR: Upgraded Throne did not respond within 25s. Rolling back!");
+            eprintln!(
+                "ERROR: Upgraded Throne failed compatibility contract ({last_failure}). Rolling back!"
+            );
             let _ = std::fs::remove_dir_all(&target_app);
             let _ = std::fs::rename(&backup_app, &target_app);
             if headless_loaded {
@@ -571,7 +737,7 @@ fn upgrade_throne_macos(
             } else {
                 launch_gui_throne(cfg, &target_app);
             }
-            bail!("Throne upgrade rolled back because new binary failed health check")
+            bail!("Throne upgrade rolled back: {last_failure}")
         }
     }
 }
@@ -630,7 +796,8 @@ pub fn run_self_update(
     }
     let _ = (gui_auth, config_path);
 
-    let proxy = Some(cfg.throne.proxy_addr.as_str());
+    let live_proxy = resolve_live_proxy_addr(cfg);
+    let proxy = Some(live_proxy.as_str());
     println!(
         "Checking {} (current: v{APP_VERSION})...",
         cfg.sentinel.self_github_repo
@@ -845,5 +1012,91 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn upgrade_contract_enforces_headless_kill_switch_pf_and_egress() {
+        use sentinel_api::types::ThroneCapabilities;
+
+        let healthy = ThroneStatus {
+            version: "1.4.7".into(),
+            state: "running".into(),
+            core: true,
+            tun: true,
+            kill_switch: "armed".into(),
+            capabilities: ThroneCapabilities {
+                headless: true,
+                kill_switch: true,
+                tun: true,
+            },
+            ..Default::default()
+        };
+        let eg_ok = EgressResult {
+            ok: true,
+            offline: false,
+            ip: Some("203.0.113.10".into()),
+            loc: Some("CZ".into()),
+            colo: Some("PRG".into()),
+            latency_ms: Some(42),
+            endpoint: Some("https://1.1.1.1/cdn-cgi/trace".into()),
+            error: None,
+        };
+
+        assert!(evaluate_upgrade_contract(&healthy, true, true, Some(true), Some(&eg_ok)).is_ok());
+
+        // Missing headless capability when LaunchDaemon headless is expected -> fail contract
+        let mut no_headless = healthy.clone();
+        no_headless.capabilities.headless = false;
+        assert!(
+            evaluate_upgrade_contract(&no_headless, true, true, Some(true), Some(&eg_ok)).is_err()
+        );
+
+        // Disarmed kill_switch -> fail contract
+        let mut disarmed = healthy.clone();
+        disarmed.kill_switch = "disarmed".into();
+        assert!(
+            evaluate_upgrade_contract(&disarmed, true, true, Some(true), Some(&eg_ok)).is_err()
+        );
+
+        // Missing native PF guard anchor -> fail contract
+        assert!(
+            evaluate_upgrade_contract(&healthy, true, true, Some(false), Some(&eg_ok)).is_err()
+        );
+
+        // Live egress failure while online -> fail contract
+        let eg_fail = EgressResult {
+            ok: false,
+            offline: false,
+            ip: None,
+            loc: None,
+            colo: None,
+            latency_ms: None,
+            endpoint: None,
+            error: Some("timeout".into()),
+        };
+        assert!(
+            evaluate_upgrade_contract(&healthy, true, true, Some(true), Some(&eg_fail)).is_err()
+        );
+
+        // Offline machine skips live egress failure cleanly
+        let eg_offline = EgressResult {
+            ok: false,
+            offline: true,
+            ip: None,
+            loc: None,
+            colo: None,
+            latency_ms: None,
+            endpoint: None,
+            error: Some("offline".into()),
+        };
+        assert!(
+            evaluate_upgrade_contract(&healthy, true, true, Some(true), Some(&eg_offline)).is_ok()
+        );
+
+        // Disconnected before upgrade does not require running tunnel
+        let mut idle = healthy.clone();
+        idle.state = "disconnected".into();
+        idle.core = false;
+        assert!(evaluate_upgrade_contract(&idle, true, false, None, None).is_ok());
     }
 }

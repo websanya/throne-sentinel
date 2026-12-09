@@ -1,16 +1,28 @@
 # throne-sentinel configuration example
 # macOS system path: /Library/Application Support/Throne Sentinel/config.toml
 # Linux system path: /etc/throne-sentinel/config.toml
-# User override:     ~/.config/throne-sentinel/config.toml
+# User overlay (unprivileged CLI/tray only, deep-merged over system config):
+#                    ~/.config/throne-sentinel/config.toml
+# Note: root throne-sentineld ignores user overlays and loads only the system config.
 
 [throne]
 api_addr = "127.0.0.1:9095"
 # Leave empty to auto-detect ~/Library/Preferences/Throne/config/api.key (macOS)
 # or ~/.config/Throne/config/api.key (Linux)
 api_key_file = ""
+# Fallback mixed/HTTP proxy address when Throne's /v1/status inbound port is not reported
 proxy_addr = "127.0.0.1:2080"
 app_path = "/Applications/Throne.app"
 github_repo = "throneproj/Throne"
+# Default Throne profile group for `connect best`, latency tests, and deep tests
+default_group = 1
+# Ordered HTTPS egress probe endpoints (supports Cloudflare trace and JSON {"ip": "..."} responses)
+egress_endpoints = [
+  "https://1.1.1.1/cdn-cgi/trace",
+  "https://1.0.0.1/cdn-cgi/trace",
+  "https://cloudflare.com/cdn-cgi/trace",
+  "https://api.ipify.org?format=json",
+]
 
 [sentinel]
 # Leave empty to auto-detect SUDO_USER / USER
@@ -22,7 +34,9 @@ dashboard_addr = "127.0.0.1:9097"
 self_github_repo = "websanya/throne-sentinel"
 
 [firewall]
-interface = "en0"
+# "auto" dynamically tracks the primary physical WAN interface on macOS (Wi-Fi, USB-C/Thunderbolt Ethernet),
+# or specify an explicit interface name such as "en0" or "en5".
+interface = "auto"
 lan_v4 = [
   "10.0.0.0/8",
   "172.16.0.0/12",

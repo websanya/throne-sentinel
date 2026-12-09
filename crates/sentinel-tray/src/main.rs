@@ -99,8 +99,8 @@ fn menu_fingerprint(snap: &AppSnapshot, dashboard_ready: bool) -> String {
         // Bucket remaining bypass seconds to whole minutes so menu only updates once/min
         let bypass_min = ds.bypass_remaining_secs().map(|s| (s + 59) / 60);
         parts.push(format!(
-            "d:{}:{:?}:{}:{:?}",
-            ds.fallback_active, ds.native_guard, ds.paused_direct, bypass_min
+            "d:{}:{:?}:{:?}:{}:{:?}",
+            ds.fallback_active, ds.native_guard, ds.active_interface, ds.paused_direct, bypass_min
         ));
     } else {
         parts.push("d:none".to_string());
@@ -162,8 +162,13 @@ fn build_menu(
                 let mins = (rem + 59) / 60;
                 format!("Guard: DIRECT BYPASS ({mins}m left)")
             } else if ds.fallback_active {
+                let wan = ds
+                    .active_interface
+                    .as_deref()
+                    .map(|i| format!(" · {i}"))
+                    .unwrap_or_default();
                 format!(
-                    "Guard: Fail-Closed Armed ({})",
+                    "Guard: Fail-Closed Armed ({}{wan})",
                     if ds.native_guard == Some(true) {
                         "PF + Native"
                     } else {
@@ -574,8 +579,9 @@ fn main() -> Result<()> {
                                     refresh_state(&cfg_w, &shared_w, true, false);
                                 }
                                 ActionKind::Best => {
+                                    let grp = cfg_w.throne.default_group;
                                     let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.connect_best(Some(1), 60));
+                                        .and_then(|c| c.connect_best(Some(grp), 60));
                                     refresh_state(&cfg_w, &shared_w, true, false);
                                 }
                                 ActionKind::Disconnect => {
@@ -587,23 +593,25 @@ fn main() -> Result<()> {
                                     refresh_state(&cfg_w, &shared_w, true, false);
                                 }
                                 ActionKind::TestLatencies => {
+                                    let grp = cfg_w.throne.default_group;
                                     let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.test_latency(1));
+                                        .and_then(|c| c.test_latency(grp));
                                     refresh_state(&cfg_w, &shared_w, false, false);
                                 }
                                 ActionKind::DeepTest => {
+                                    let grp = cfg_w.throne.default_group;
                                     notify_os(
                                         "Throne Sentinel",
                                         "Running non-disruptive Anti-TSPU Deep Test (latency + IP + speed)...",
                                     );
                                     if let Ok(c) = ThroneClient::from_config(&cfg_w) {
-                                        let _ = c.test_kind("latency", Some(1), None, 60);
-                                        let _ = c.test_kind("ip", Some(1), None, 90);
+                                        let _ = c.test_kind("latency", Some(grp), None, 60);
+                                        let _ = c.test_kind("ip", Some(grp), None, 90);
                                         let reachable: Vec<i64> = c
                                             .profiles()
                                             .unwrap_or_default()
                                             .into_iter()
-                                            .filter(|p| p.group == 1 && p.latency_ms > 0)
+                                            .filter(|p| p.group == grp && p.latency_ms > 0)
                                             .map(|p| p.id)
                                             .collect();
                                         if !reachable.is_empty() {

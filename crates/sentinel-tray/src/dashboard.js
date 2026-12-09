@@ -208,6 +208,9 @@
           kvRow('Fallback PF', d.fallback_active ? pill('ok', 'ARMED') : pill('warn', 'OFF')),
           kvRow('Native Guard', nativeText),
         ];
+        if (d.active_interface) {
+          rows.push(kvRow('Active WAN', el('span', 'mono', d.active_interface)));
+        }
         if (d.coexistence_active) {
           rows.push(kvRow('Coexistence', d.coexistence_rules + ' rule(s)'));
         }
