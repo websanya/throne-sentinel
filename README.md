@@ -1,0 +1,187 @@
+# throne-sentinel
+
+[English](README.md) | [Русский](README.ru.md)
+
+[![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
+[![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Fail-closed OS firewall guard, menu-bar controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
+
+Built in Rust with no Electron runtime and no `thronectl` dependency. Public Beta (`v0.1.0`) targets macOS (tested on Apple Silicon against Throne 1.4.6). Linux (`nftables` + `systemd`), Windows (`WFP` + Windows Service), and a native `gpui` desktop UI are planned before `v1.0.0`.
+
+## Why this exists
+
+Running `Throne --headless` removes the desktop GUI, which leaves three operational gaps:
+
+1. When Throne crashes, restarts, or boots after the OS network stack, packets can leave the host outside the native kill switch.
+2. There is no menu-bar status for the active profile, live egress IP, or guard state, and no fast way to switch profiles when an upstream relay stalls.
+3. Checking Throne GitHub releases and swapping `/Applications/Throne.app` without dropping the kill switch or losing `setuid` on `ThroneCore` is manual work.
+
+`throne-sentinel` splits these duties across three small binaries (measured on macOS arm64 release builds):
+
+- `throne-sentineld` (~1.0 MB): privileged root daemon that maintains OS fallback PF anchors, runs timed captive-portal bypasses with automatic fail-closed re-arm, and exposes a root-only Unix control socket (`/var/run/throne-sentineld.sock`, mode `0600` with `getpeereid` peer UID check).
+- `throne-sentinel` (~2.9 MB): CLI that speaks Throne API v1 directly over TCP (`HMAC-SHA256` + `ChaCha20-Poly1305`), checks live egress, runs Anti-TSPU latency/IP/speed diagnostics, toggles GUI vs headless mode, and upgrades Throne or itself with fail-closed SHA-256 verification and automatic rollback.
+- `throne-sentinel-tray` (~3.3 MB): unprivileged menu-bar app (`tray-icon` + `muda` + `tao`) with a loopback-only Battle-Card Web UI (`127.0.0.1:9097`, per-session fragment token, strict CSP, zero `innerHTML`) and 1-click updates.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[User / Terminal / Menu Bar] --> CLI[throne-sentinel CLI]
+    U --> TRAY[throne-sentinel-tray]
+    TRAY -->|127.0.0.1:9097 #token| UI[Battle-Card Web UI]
+    TRAY -->|Touch ID / Admin| CLI
+    CLI -->|Encrypted TCP v1| THRONE[Throne --headless 127.0.0.1:9095]
+    TRAY -->|Encrypted TCP v1| THRONE
+    CLI -->|Root socket 0600 + peer UID| DAEMON[throne-sentineld]
+    DAEMON -->|000.coexistence + 001.fallback| PF[macOS PF]
+    THRONE -->|000.throne-guard.*| PF
+```
+
+`throne-sentineld` pairs with Throne's native `000.throne-guard.*` anchor: Throne passes its own tunnel and upstream server packets at priority `000`, while `com.apple/001.throne-sentinel-fallback` blocks everything else on the WAN interface except LAN, DHCP, and configured coexistence routes. If Throne dies, `001.throne-sentinel-fallback` stays armed until Throne recovers or you run `bypass`, `direct`, `unlock-direct`, or `stop`.
+
+## Platform status and roadmap to v1.0.0
+
+| Version | Scope | Status |
+|---|---|---|
+| `v0.1.0` | macOS (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Current (Public Beta) |
+| `v0.2.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit`) | Planned |
+| `v0.3.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC) | Planned |
+| `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, full 3-OS release parity | Planned |
+
+## Explicit non-goals
+
+- No automatic failover between VPN profiles. Profile switching is always manual (menu bar, Battle-Card UI, or `throne-sentinel connect <target>`).
+- No modification of Throne's profile database or routing rules.
+- No unauthenticated control socket. All bypass, lock, mode switch, stop/start, uninstall, and upgrade operations require root or macOS admin confirmation.
+
+## Installation (macOS)
+
+### Homebrew (recommended)
+
+```bash
+brew tap websanya/tap
+brew install throne-sentinel
+```
+
+Homebrew installs `throne-sentinel`, `throne-sentineld`, and `throne-sentinel-tray` built with the `packaged` feature, so `throne-sentinel self-update` tells you to run `brew upgrade websanya/tap/throne-sentinel` instead of overwriting Homebrew-managed files.
+
+### GitHub Releases (standalone binaries)
+
+Download `throne-sentinel-v0.1.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.1.0-macos-amd64.zip` (Intel) from the Releases page and verify it against `SHA256SUMS.txt`:
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
+
+Release archives are not signed with an Apple Developer ID certificate. If you download them through a browser, clear the macOS quarantine attribute once before running:
+
+```bash
+xattr -dr com.apple.quarantine ./throne-sentinel*
+```
+
+### Build from source
+
+Requires Rust 1.85+ (`edition = "2024"`):
+
+```bash
+cargo build --release --workspace --locked
+./packaging/macos/build-bundle.sh
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.tray.plist
+```
+
+## Quick start (macOS)
+
+Verify connectivity against an existing Throne instance (API enabled on `127.0.0.1:9095`):
+
+```bash
+throne-sentinel status
+throne-sentinel profiles
+throne-sentinel check-updates
+```
+
+Install the privileged PF fallback daemon. Pass `--with-headless` to hand off from desktop `Throne.app` to the background `local.throne.headless` LaunchDaemon without dropping the kill switch:
+
+```bash
+sudo throne-sentinel install --with-headless
+sudo throne-sentinel verify
+```
+
+Logs are written to `/var/log/throne-sentinel/` (system daemons) and `~/Library/Logs/ThroneSentinel/` (menu-bar tray).
+
+To return to normal DIRECT internet at any time:
+
+```bash
+sudo throne-sentinel unlock-direct   # Pause VPN + guard indefinitely, stay installed
+sudo throne-sentinel stop            # Unload all daemons and flush PF (0 background services)
+sudo throne-sentinel start           # Re-enable and start daemons again
+sudo throne-sentinel rollback        # Remove LaunchDaemons and flush PF
+sudo throne-sentinel uninstall       # Remove daemons, LaunchAgent, app bundle, and PF anchors
+```
+
+Pass `--purge-config` to `uninstall` if you also want to delete `/Library/Application Support/Throne Sentinel/config.toml` and log directories.
+
+## Common CLI commands
+
+```bash
+throne-sentinel status                  # Throne + guard + live egress summary (--json supported)
+throne-sentinel profiles                # List profiles with active marker and latency
+throne-sentinel routes                  # List Throne routing profiles
+throne-sentinel connect <id|name|best>  # Switch by ID, exact name, substring, 'last', or 'best'
+throne-sentinel disconnect              # Disconnect active VPN profile
+throne-sentinel test --kind deep        # Non-disruptive Anti-TSPU check (latency + IP + speed)
+throne-sentinel ip                      # Check egress IP, country, colo, and RTT
+throne-sentinel logs 40                 # Print last 40 Throne core log lines
+throne-sentinel diag --copy             # Print and copy diagnostic bundle to clipboard
+throne-sentinel bypass 5                # Pause guard for 5 minutes with auto re-arm (admin)
+throne-sentinel direct                  # Pause VPN + guard indefinitely until 'lock' (admin)
+throne-sentinel lock                    # Cancel bypass/direct and arm guard + VPN (admin)
+throne-sentinel mode gui|headless       # Zero-leak switch between desktop Throne.app and headless
+throne-sentinel stop                    # Unload both daemons and flush PF (pure DIRECT)
+throne-sentinel start                   # Start installed daemons and arm fail-closed guard
+throne-sentinel check-updates           # Check GitHub Releases for Throne and throne-sentinel
+throne-sentinel update-throne           # Verify SHA-256, swap Throne.app, check health or roll back
+throne-sentinel self-update             # Update standalone binaries (delegates to brew if packaged)
+throne-sentinel uninstall               # Clean removal of daemons, agent, bundle, and PF anchors
+```
+
+## Configuration and corporate VPN coexistence
+
+Copy [config.example.toml](config.example.toml) to `/Library/Application Support/Throne Sentinel/config.toml` (system-wide) or `~/.config/throne-sentinel/config.toml` (user override).
+
+If you run a corporate or split-tunnel VPN (Check Point, Cisco AnyConnect, GlobalProtect, WireGuard, Tailscale) alongside Throne, configure `[firewall]` and `[firewall.coexistence]` so its traffic is evaluated in `com.apple/000.throne-sentinel-coexistence` before the fallback drop anchor:
+
+1. Static subnets or fixed tunnel interfaces:
+
+```toml
+[firewall]
+allow_cidrs = ["10.20.0.0/16"]
+
+[firewall.coexistence]
+allow_interfaces = ["wg0"]
+```
+
+2. Static root-owned PF rules file (`0600 root:wheel`):
+
+```toml
+[firewall.coexistence]
+extra_rules_file = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn.pf"
+```
+
+3. Dynamic root-owned hook script (`0700 root:wheel`) for clients that allocate dynamic `utunX` interfaces and host routes on connect:
+
+```toml
+[firewall.coexistence]
+dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh"
+```
+
+`throne-sentineld` verifies with `lstat` that the file or script is not a symlink, checks that both the file and its parent directory are owned by `root` and not group- or world-writable, runs the script directly without a shell under a 3-second timeout and 64 KiB stdout cap, validates rules via `pfctl -nv -o none`, and loads them atomically. Empty stdout or a non-zero exit flushes the coexistence anchor.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) ([Russian version](SECURITY.ru.md)) for the threat model, localhost UI hardening details, and how to report vulnerabilities privately.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

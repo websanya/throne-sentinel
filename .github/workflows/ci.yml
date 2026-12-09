@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  lint:
+    name: Workflow, Shell, JS & Hygiene Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint GitHub Actions workflows (actionlint)
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          shellcheck: true
+
+      - name: Lint shell packaging script (bash -n + shellcheck)
+        run: |
+          bash -n packaging/macos/build-bundle.sh
+          shellcheck -S warning packaging/macos/build-bundle.sh
+
+      - name: Validate Battle-Card JS syntax & forbid innerHTML
+        run: |
+          make js-check
+
+      - name: Verify strict CSP header & secret hygiene
+        run: |
+          grep -q "Content-Security-Policy" crates/sentinel-tray/src/dashboard.rs
+          grep -q "default-src 'none'" crates/sentinel-tray/src/dashboard.rs
+          make secrets
+
+  rust:
+    name: Rust Build, Clippy & Tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-15
+            check_fmt: true
+          - name: Linux amd64
+            os: ubuntu-24.04
+            check_fmt: false
+          - name: Windows amd64
+            os: windows-latest
+            check_fmt: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux tray and TLS build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config \
+            libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+      - name: Check formatting
+        if: matrix.check_fmt
+        shell: bash
+        run: cargo fmt --all -- --check
+
+      - name: Clippy strict lints
+        shell: bash
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Run workspace test suite
+        shell: bash
+        run: cargo test --workspace --all-targets --locked -- --nocapture
+
+      - name: Build release binaries & verify packaged feature
+        shell: bash
+        run: |
+          cargo build --release --workspace --locked
+          cargo check -p sentinel-cli --features packaged --locked
+
+      - name: Smoke-test CLI version & daemon firewall rule renderer
+        shell: bash
+        run: |
+          EXT=""
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            EXT=".exe"
+          fi
+          "./target/release/throne-sentinel${EXT}" --version
+          "./target/release/throne-sentineld${EXT}" --print-rules | head -n 10

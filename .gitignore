@@ -1,0 +1,5 @@
+/target/
+*.swp
+.DS_Store
+/dist/
+/config.local.toml

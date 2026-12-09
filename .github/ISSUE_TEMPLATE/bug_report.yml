@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a bug in throne-sentinel, throne-sentineld, or throne-sentinel-tray
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report security vulnerabilities here. Use GitHub Private Vulnerability Reporting under the Security tab instead.
+        Before pasting diagnostics, verify that no proxy credentials, private server IPs, or personal hostnames are included.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `throne-sentinel --version` and your Throne version
+      placeholder: "throne-sentinel 0.1.0, Throne 1.4.6"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x86_64)
+        - Linux
+        - Windows
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation method
+      options:
+        - Homebrew (websanya/tap)
+        - GitHub Releases archive
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: Describe the issue and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `...`
+        2. Observe `...`
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted diagnostics / logs
+      description: Optional output of `throne-sentinel status` or relevant lines from `/var/log/throne-sentinel/daemon.err.log` (redact personal IPs/servers).
+      render: text

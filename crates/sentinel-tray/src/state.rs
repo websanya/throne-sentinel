@@ -1,0 +1,302 @@
+use anyhow::{Context, Result, bail};
+use sentinel_api::{
+    EgressResult, ThroneClient, ThroneProfile, ThroneRoute, ThroneStatus, UpdateCheckResult,
+    check_github_update, probe_egress,
+};
+use sentinel_core::{APP_VERSION, DaemonStatus, SentinelConfig, ipc::unix_now};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HealthState {
+    Green,
+    Orange,
+    Red,
+    Gray,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppSnapshot {
+    pub sentinel_version: String,
+    pub health: HealthState,
+    pub menu_title: String,
+    pub throne: Option<ThroneStatus>,
+    pub throne_error: Option<String>,
+    pub profiles: Vec<ThroneProfile>,
+    pub routes: Vec<ThroneRoute>,
+    pub daemon: Option<DaemonStatus>,
+    pub egress: Option<EgressResult>,
+    pub throne_update: Option<UpdateCheckResult>,
+    pub sentinel_update: Option<UpdateCheckResult>,
+    pub last_action_msg: Option<String>,
+    pub busy: bool,
+    pub updated_at: i64,
+}
+
+impl Default for AppSnapshot {
+    fn default() -> Self {
+        Self {
+            sentinel_version: APP_VERSION.to_string(),
+            health: HealthState::Gray,
+            menu_title: " ...".to_string(),
+            throne: None,
+            throne_error: None,
+            profiles: Vec::new(),
+            routes: Vec::new(),
+            daemon: None,
+            egress: None,
+            throne_update: None,
+            sentinel_update: None,
+            last_action_msg: None,
+            busy: false,
+            updated_at: 0,
+        }
+    }
+}
+
+pub type SharedSnapshot = Arc<Mutex<AppSnapshot>>;
+
+pub fn lock_snapshot(shared: &SharedSnapshot) -> MutexGuard<'_, AppSnapshot> {
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn compute_health_and_title(snap: &AppSnapshot) -> (HealthState, String) {
+    if let Some(eg) = &snap.egress {
+        if eg.offline {
+            return (HealthState::Gray, " OFF".to_string());
+        }
+    }
+
+    if let Some(ds) = &snap.daemon {
+        if ds.paused_direct {
+            return (HealthState::Orange, " DIRECT".to_string());
+        }
+        if let Some(rem) = ds.bypass_remaining_secs() {
+            let mins = (rem + 59) / 60;
+            return (HealthState::Orange, format!(" BYPASS {mins}m"));
+        }
+    }
+
+    let Some(st) = &snap.throne else {
+        return (HealthState::Red, " DOWN".to_string());
+    };
+
+    let tag = st
+        .profile
+        .as_ref()
+        .map(|p| p.menu_label())
+        .unwrap_or_else(|| "VPN".to_string());
+
+    if !st.core || st.state == "disconnected" {
+        return (HealthState::Red, format!(" {tag}!"));
+    }
+
+    if st.kill_switch != "armed" {
+        return (HealthState::Red, format!(" {tag} KS!"));
+    }
+
+    if st.degraded.is_some() {
+        return (HealthState::Orange, format!(" {tag}~"));
+    }
+
+    if let Some(eg) = &snap.egress {
+        if !eg.ok {
+            return (HealthState::Orange, format!(" {tag}?"));
+        }
+    }
+
+    (HealthState::Green, format!(" {tag}"))
+}
+
+pub fn refresh_state(
+    cfg: &SentinelConfig,
+    shared: &SharedSnapshot,
+    check_egress_now: bool,
+    check_updates_now: bool,
+) {
+    let daemon = DaemonStatus::load(&cfg.sentinel.status_file);
+
+    let (throne_res, profiles, routes) = match ThroneClient::from_config(cfg) {
+        Ok(client) => {
+            let st = client.status();
+            let profs = client.profiles().unwrap_or_default();
+            let rts = client.routes().unwrap_or_default();
+            (st, profs, rts)
+        }
+        Err(e) => (Err(e), Vec::new(), Vec::new()),
+    };
+
+    let egress_opt = if check_egress_now {
+        Some(probe_egress(Some(&cfg.throne.proxy_addr)))
+    } else {
+        None
+    };
+
+    let (throne_upd, sentinel_upd) = if check_updates_now {
+        let proxy = Some(cfg.throne.proxy_addr.as_str());
+        let cur_v = throne_res
+            .as_ref()
+            .map(|s| s.version.clone())
+            .unwrap_or_else(|_| "0.0.0".to_string());
+        let tu = check_github_update(&cfg.throne.github_repo, &cur_v, proxy).ok();
+        let su = check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy).ok();
+        (tu, su)
+    } else {
+        (None, None)
+    };
+
+    let mut guard = lock_snapshot(shared);
+    match throne_res {
+        Ok(st) => {
+            guard.throne = Some(st);
+            guard.throne_error = None;
+        }
+        Err(e) => {
+            guard.throne = None;
+            guard.throne_error = Some(e.to_string());
+        }
+    }
+    if !profiles.is_empty() {
+        guard.profiles = profiles;
+    }
+    if !routes.is_empty() {
+        guard.routes = routes;
+    }
+    guard.daemon = daemon;
+    if let Some(eg) = egress_opt {
+        guard.egress = Some(eg);
+    }
+    if check_updates_now {
+        if throne_upd.is_some() {
+            guard.throne_update = throne_upd;
+        }
+        if sentinel_upd.is_some() {
+            guard.sentinel_update = sentinel_upd;
+        }
+    }
+    guard.updated_at = unix_now();
+    let (h, t) = compute_health_and_title(&guard);
+    guard.health = h;
+    guard.menu_title = t;
+}
+
+pub fn find_cli_binary() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("throne-sentinel");
+            if sibling.exists() {
+                return Some(sibling);
+            }
+        }
+    }
+    let candidates = [
+        PathBuf::from("/Library/Application Support/Throne Sentinel/bin/throne-sentinel"),
+        PathBuf::from("/opt/homebrew/bin/throne-sentinel"),
+        PathBuf::from(
+            std::env::var("HOME")
+                .map(|h| format!("{h}/.local/bin/throne-sentinel"))
+                .unwrap_or_default(),
+        ),
+        PathBuf::from("/usr/local/bin/throne-sentinel"),
+    ];
+    candidates.into_iter().find(|p| p.exists())
+}
+
+pub fn notify_os(title: &str, body: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let t = title
+            .replace(['\r', '\n'], " ")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let b = body
+            .replace(['\r', '\n'], " ")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let script = format!("display notification \"{b}\" with title \"{t}\"");
+        let _ = Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .output();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        eprintln!("[notify] {title}: {body}");
+    }
+}
+
+pub fn run_cli_privileged(args: &[&str]) -> Result<String> {
+    let bin = find_cli_binary()
+        .context("could not locate throne-sentinel CLI binary for privileged command")?;
+    let out = Command::new(&bin)
+        .args(args)
+        .output()
+        .with_context(|| format!("execute {}", bin.display()))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        bail!("{}", if !stderr.is_empty() { stderr } else { stdout })
+    }
+}
+
+pub fn build_diagnostics_text(cfg: &SentinelConfig, snap: &AppSnapshot) -> String {
+    let mut out = Vec::new();
+    out.push(format!("Throne Sentinel v{}", snap.sentinel_version));
+    if let Some(st) = &snap.throne {
+        let p = st
+            .profile
+            .as_ref()
+            .map(|p| format!("#{} {} ({})", p.id, p.display_name(), p.kind))
+            .unwrap_or_else(|| "none".into());
+        out.push(format!(
+            "Throne: v{} | state={} | core={} | tun={} | ks={}",
+            st.version, st.state, st.core, st.tun, st.kill_switch
+        ));
+        out.push(format!("Profile: {p}"));
+    } else {
+        out.push(format!(
+            "Throne: UNREACHABLE ({})",
+            snap.throne_error.as_deref().unwrap_or("unknown")
+        ));
+    }
+    if let Some(ds) = &snap.daemon {
+        out.push(format!(
+            "Guard: {} | fallback_pf={} | native_guard={:?} | bypass_rem={:?}s",
+            ds.backend,
+            ds.fallback_active,
+            ds.native_guard,
+            ds.bypass_remaining_secs()
+        ));
+    }
+    if let Some(eg) = &snap.egress {
+        if eg.ok {
+            out.push(format!(
+                "Egress: {} ({}, {}, {}ms)",
+                eg.ip.as_deref().unwrap_or("-"),
+                eg.loc.as_deref().unwrap_or("-"),
+                eg.colo.as_deref().unwrap_or("-"),
+                eg.latency_ms.unwrap_or(0)
+            ));
+        } else {
+            out.push(format!(
+                "Egress: FAIL ({})",
+                eg.error.as_deref().unwrap_or("unknown")
+            ));
+        }
+    }
+    if let Ok(client) = ThroneClient::from_config(cfg) {
+        if let Ok(logs) = client.logs(20) {
+            out.push("\n--- Recent Throne Logs (20) ---".to_string());
+            for l in logs.lines {
+                out.push(l.text);
+            }
+        }
+    }
+    out.join("\n")
+}

@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose an improvement or platform backend contribution
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the operational gap you are trying to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Explain how it should work in CLI, daemon, or UI.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Security or fail-closed considerations
+      description: Note any privilege, firewall, or rollback implications.

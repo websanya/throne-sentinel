@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability report (private)
+    url: https://github.com/websanya/throne-sentinel/security/advisories/new
+    about: Report security issues privately via GitHub Private Vulnerability Reporting.
+  - name: Questions and setup discussions
+    url: https://github.com/websanya/throne-sentinel/discussions
+    about: Ask usage questions or discuss Linux/Windows/gpui roadmap ideas.

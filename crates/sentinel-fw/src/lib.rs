@@ -1,0 +1,40 @@
+pub mod linux_nft;
+pub mod macos_pf;
+pub mod windows_wfp;
+
+use anyhow::Result;
+use sentinel_core::FirewallConfig;
+
+#[derive(Debug, Clone)]
+pub struct GuardSnapshot {
+    pub fallback_active: bool,
+    pub native_guard: Option<bool>,
+    pub coexistence_active: bool,
+    pub coexistence_rules: usize,
+}
+
+pub trait FirewallBackend: Send + Sync {
+    fn backend_name(&self) -> &'static str;
+    fn render_rules(&self, cfg: &FirewallConfig, bypass_active: bool) -> String;
+    fn ensure_guard(&mut self, cfg: &FirewallConfig, bypass_active: bool) -> Result<GuardSnapshot>;
+    fn flush_all(&mut self) -> Result<()>;
+    /// Emergency best-effort flush of Throne's own native guard anchors (e.g. if Throne API is frozen during bypass/unlock).
+    fn flush_native_guards(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub fn create_platform_backend() -> Box<dyn FirewallBackend> {
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos_pf::MacosPfBackend::new())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux_nft::LinuxNftBackend::new())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows_wfp::WindowsWfpBackend::new())
+    }
+}

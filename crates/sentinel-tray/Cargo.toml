@@ -1,0 +1,31 @@
+[package]
+name = "sentinel-tray"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "throne-sentinel-tray"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+arboard.workspace = true
+clap.workspace = true
+muda.workspace = true
+open.workspace = true
+rand.workspace = true
+hex.workspace = true
+sentinel-api.workspace = true
+sentinel-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tao.workspace = true
+tiny_http.workspace = true
+tray-icon.workspace = true
+
+[dev-dependencies]
+ureq.workspace = true

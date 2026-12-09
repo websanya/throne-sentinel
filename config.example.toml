@@ -1,0 +1,48 @@
+# throne-sentinel configuration example
+# macOS system path: /Library/Application Support/Throne Sentinel/config.toml
+# Linux system path: /etc/throne-sentinel/config.toml
+# User override:     ~/.config/throne-sentinel/config.toml
+
+[throne]
+api_addr = "127.0.0.1:9095"
+# Leave empty to auto-detect ~/Library/Preferences/Throne/config/api.key (macOS)
+# or ~/.config/Throne/config/api.key (Linux)
+api_key_file = ""
+proxy_addr = "127.0.0.1:2080"
+app_path = "/Applications/Throne.app"
+github_repo = "throneproj/Throne"
+
+[sentinel]
+# Leave empty to auto-detect SUDO_USER / USER
+user = ""
+status_file = "/var/run/throne-sentinel.status.json"
+control_socket = "/var/run/throne-sentineld.sock"
+poll_interval_secs = 3
+dashboard_addr = "127.0.0.1:9097"
+self_github_repo = "websanya/throne-sentinel"
+
+[firewall]
+interface = "en0"
+lan_v4 = [
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "169.254.0.0/16",
+  "224.0.0.0/4",
+  "255.255.255.255/32",
+]
+lan_v6 = ["fe80::/10", "fc00::/7", "ff00::/8"]
+block_dns_leaks = true
+# Extra static CIDRs allowed outside the VPN tunnel (e.g. corporate gateway or SSH jump host)
+allow_cidrs = []
+max_bypass_minutes = 30
+
+[firewall.coexistence]
+# Optional split-tunnel / corporate VPN coexistence rules evaluated BEFORE the fail-closed anchor.
+# 1) Static tunnel interface names (e.g. ["utun8", "wg0"])
+allow_interfaces = []
+# 2) Optional root-owned (0600 root:wheel) static firewall rules file
+extra_rules_file = ""
+# 3) Optional root-owned executable (0700 root:wheel) that prints dynamic firewall rules to stdout.
+#    Validated via `pfctl -nv` before loading; empty stdout or non-zero exit flushes the anchor.
+dynamic_rules_command = ""

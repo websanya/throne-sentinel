@@ -1,0 +1,187 @@
+# throne-sentinel
+
+[English](README.md) | [Русский](README.ru.md)
+
+[![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
+[![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Fail-closed системный файрвол-страж, контроллер в меню-баре, локальный Battle-Card интерфейс, CLI и апдейтер релизов для `Throne --headless`.
+
+Написан на Rust без Electron и без зависимости от `thronectl`. Публичная бета (`v0.1.0`) поддерживает macOS (проверено на Apple Silicon с Throne 1.4.6). Поддержка Linux (`nftables` и `systemd`), Windows (`WFP` и Windows Service) и нативный интерфейс на `gpui` запланированы до `v1.0.0`.
+
+## Зачем нужен этот инструмент
+
+Перевод Throne в режим `--headless` убирает десктопное окно, но оставляет три практические проблемы:
+
+1. При падении, перезапуске или позднем старте Throne после сетевого стека ОС трафик может уйти мимо встроенного kill switch.
+2. В меню-баре нет индикатора активного профиля, внешнего IP и статуса стража, а переключение на другой узел при деградации релея требует ручных команд.
+3. Проверка релизов Throne на GitHub и подмена `/Applications/Throne.app` без просадки kill switch и без потери `setuid` на `ThroneCore` каждый раз делаются руками.
+
+`throne-sentinel` разделяет эти задачи между тремя небольшими бинарниками (замеры релизной сборки на macOS arm64):
+
+- `throne-sentineld` (~1,0 МБ): привилегированный root-демон, который держит резервные PF-якоря, выдает временный bypass для captive-порталов с автовозвратом в fail-closed и слушает root-сокет `/var/run/throne-sentineld.sock` (`0600` с проверкой UID клиента через `getpeereid`).
+- `throne-sentinel` (~2,9 МБ): CLI с нативной реализацией Throne API v1 поверх TCP (`HMAC-SHA256` и `ChaCha20-Poly1305`), проверкой egress, тестами Anti-TSPU (ping, exit IP, speed), переключением режимов GUI и headless, а также апдейтером с обязательной проверкой SHA-256 и автооткатом.
+- `throne-sentinel-tray` (~3,3 МБ): непривилегированное приложение в меню-баре (`tray-icon`, `muda`, `tao`) со встроенным локальным Battle-Card UI (`127.0.0.1:9097`, сессионный токен в `#token=`, строгий CSP, без `innerHTML`) и запуском обновлений в один клик.
+
+## Архитектура
+
+```mermaid
+flowchart LR
+    U[Пользователь / Терминал / Меню-бар] --> CLI[throne-sentinel CLI]
+    U --> TRAY[throne-sentinel-tray]
+    TRAY -->|127.0.0.1:9097 #token| UI[Battle-Card Web UI]
+    TRAY -->|Touch ID / Admin| CLI
+    CLI -->|Шифрованный TCP v1| THRONE[Throne --headless 127.0.0.1:9095]
+    TRAY -->|Шифрованный TCP v1| THRONE
+    CLI -->|Root-сокет 0600 + peer UID| DAEMON[throne-sentineld]
+    DAEMON -->|000.coexistence + 001.fallback| PF[macOS PF]
+    THRONE -->|000.throne-guard.*| PF
+```
+
+`throne-sentineld` работает в паре со встроенным якорем Throne `000.throne-guard.*`. Throne пропускает пакеты своего туннеля и до серверов прокси на приоритете `000`, а `com.apple/001.throne-sentinel-fallback` режет весь остальной исходящий трафик на WAN-интерфейсе, кроме локальной сети, DHCP и явно заданных правил coexistence. Если процесс Throne упадет, `001.throne-sentinel-fallback` останется активным до восстановления Throne или до ручной команды `bypass`, `direct`, `unlock-direct` либо `stop`.
+
+## Поддержка платформ и план до v1.0.0
+
+| Версия | Состав | Статус |
+|---|---|---|
+| `v0.1.0` | macOS (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Текущая (Public Beta) |
+| `v0.2.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`) | В планах |
+| `v0.3.0` | Windows (Windows Filtering Platform, Windows Service, UAC) | В планах |
+| `v1.0.0` | Нативный десктопный интерфейс на `gpui` вместо временного локального веб-UI, паритет по трем ОС | В планах |
+
+## Чего инструмент намеренно не делает
+
+- Нет автоматического переключения между VPN-профилями. Переход на другой профиль выполняется только вручную (через меню-бар, Battle-Card UI или `throne-sentinel connect <target>`).
+- База профилей и правила маршрутизации Throne не изменяются.
+- Управляющий сокет недоступен без прав администратора. Любой bypass, lock, смена режима, остановка служб, удаление и обновление требуют root или подтверждения Touch ID.
+
+## Установка (macOS)
+
+### Homebrew (рекомендуется)
+
+```bash
+brew tap websanya/tap
+brew install throne-sentinel
+```
+
+Формула Homebrew собирает `throne-sentinel`, `throne-sentineld` и `throne-sentinel-tray` с флагом `packaged`. При такой установке команда `throne-sentinel self-update` не перезаписывает файлы в Cellar, а предлагает выполнить `brew upgrade websanya/tap/throne-sentinel`.
+
+### Релизы GitHub (автономные бинарники)
+
+Скачайте `throne-sentinel-v0.1.0-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.1.0-macos-amd64.zip` (Intel) со страницы релизов и проверьте контрольную сумму по `SHA256SUMS.txt`:
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
+
+Релизные архивы не подписаны сертификатом Apple Developer ID. После загрузки через браузер снимите атрибут карантина macOS один раз перед запуском:
+
+```bash
+xattr -dr com.apple.quarantine ./throne-sentinel*
+```
+
+### Сборка из исходников
+
+Нужен Rust 1.85+ (`edition = "2024"`):
+
+```bash
+cargo build --release --workspace --locked
+./packaging/macos/build-bundle.sh
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.tray.plist
+```
+
+## Быстрый старт (macOS)
+
+Проверьте связь с уже запущенным Throne (API включен на `127.0.0.1:9095`):
+
+```bash
+throne-sentinel status
+throne-sentinel profiles
+throne-sentinel check-updates
+```
+
+Установите системный PF-демон. Флаг `--with-headless` дополнительно переводит `Throne.app` в фоновый LaunchDaemon `local.throne.headless` без разрыва kill switch:
+
+```bash
+sudo throne-sentinel install --with-headless
+sudo throne-sentinel verify
+```
+
+Логи пишутся в `/var/log/throne-sentinel/` (системные демоны) и `~/Library/Logs/ThroneSentinel/` (иконка в меню-баре).
+
+Вернуться к обычному прямому интернету можно в любой момент одной командой:
+
+```bash
+sudo throne-sentinel unlock-direct   # Отключить VPN и страж без таймера, сервисы остаются
+sudo throne-sentinel stop            # Выгрузить оба демона и сбросить PF (0 фоновых служб)
+sudo throne-sentinel start           # Снова включить демоны и fail-closed страж
+sudo throne-sentinel rollback        # Удалить LaunchDaemon и сбросить якоря PF
+sudo throne-sentinel uninstall       # Полностью удалить демоны, агент, бандл и якоря PF
+```
+
+Добавьте `--purge-config` к `uninstall`, если нужно заодно удалить `/Library/Application Support/Throne Sentinel/config.toml` и каталоги с логами.
+
+## Основные команды CLI
+
+```bash
+throne-sentinel status                  # Сводка Throne, стража и egress (поддерживает --json)
+throne-sentinel profiles                # Список профилей с активным маркером и пингом
+throne-sentinel routes                  # Список профилей маршрутизации Throne
+throne-sentinel connect <id|name|best>  # Подключение по ID, имени, подстроке, 'last' или 'best'
+throne-sentinel disconnect              # Отключить активный VPN-профиль
+throne-sentinel test --kind deep        # Проверка Anti-TSPU без разрыва туннеля (ping + IP + speed)
+throne-sentinel ip                      # Внешний IP, страна, дата-центр и задержка
+throne-sentinel logs 40                 # Последние 40 строк лога ядра Throne
+throne-sentinel diag --copy             # Вывести и скопировать диагностику в буфер обмена
+throne-sentinel bypass 5                # Пауза стража на 5 минут с автовозвратом (admin)
+throne-sentinel direct                  # Пауза VPN и стража до команды 'lock' (admin)
+throne-sentinel lock                    # Немедленно вернуть fail-closed страж и VPN (admin)
+throne-sentinel mode gui|headless       # Переключение между окном Throne.app и фоновым режимом
+throne-sentinel stop                    # Выгрузить все демоны и очистить PF (чистый DIRECT)
+throne-sentinel start                   # Поднять установленные демоны и страж
+throne-sentinel check-updates           # Проверить релизы GitHub для Throne и throne-sentinel
+throne-sentinel update-throne           # Скачать, сверить SHA-256, обновить Throne.app или откатить
+throne-sentinel self-update             # Обновить автономные бинарники (подскажет brew при установке из tap)
+throne-sentinel uninstall               # Чистое удаление демонов, агента, бандла и правил PF
+```
+
+## Конфигурация и совместимость с корпоративным VPN
+
+Скопируйте [config.example.toml](config.example.toml) в `/Library/Application Support/Throne Sentinel/config.toml` (системный путь) или `~/.config/throne-sentinel/config.toml` (пользовательское переопределение).
+
+Если рядом с Throne работает корпоративный или split-tunnel VPN (Check Point, Cisco AnyConnect, GlobalProtect, WireGuard, Tailscale), настройте секции `[firewall]` и `[firewall.coexistence]`. Правила из этих секций загружаются в якорь `com.apple/000.throne-sentinel-coexistence` до блокирующего правила:
+
+1. Статические подсети или постоянные интерфейсы:
+
+```toml
+[firewall]
+allow_cidrs = ["10.20.0.0/16"]
+
+[firewall.coexistence]
+allow_interfaces = ["wg0"]
+```
+
+2. Статический файл PF-правил (`0600 root:wheel`):
+
+```toml
+[firewall.coexistence]
+extra_rules_file = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn.pf"
+```
+
+3. Динамический скрипт (`0700 root:wheel`) для клиентов, которые создают новый `utunX` и маршруты при каждом подключении:
+
+```toml
+[firewall.coexistence]
+dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh"
+```
+
+Перед запуском `throne-sentineld` проверяет через `lstat`, что путь не указывает на симлинк, а файл и его родительский каталог принадлежат `root` и закрыты на запись для группы и остальных. Скрипт выполняется напрямую без шелла с таймаутом 3 секунды и лимитом вывода 64 КиБ, его вывод валидируется через `pfctl -nv -o none` и применяется атомарно. Пустой вывод или ненулевой код возврата очищают якорь coexistence.
+
+## Безопасность
+
+Описание модели угроз, мер защиты локального интерфейса и порядок приватного сообщения об уязвимостях приведены в [SECURITY.ru.md](SECURITY.ru.md) и [SECURITY.md](SECURITY.md).
+
+## Лицензия
+
+MIT. Подробности в [LICENSE](LICENSE).

@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sentinel-core",
+    "crates/sentinel-api",
+    "crates/sentinel-fw",
+    "crates/sentinel-daemon",
+    "crates/sentinel-cli",
+    "crates/sentinel-tray",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/websanya/throne-sentinel"
+
+[workspace.dependencies]
+anyhow = "1"
+arboard = "3"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+hmac = "0.12"
+libc = "0.2"
+muda = "0.15"
+open = "5"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tao = "0.31"
+tempfile = "3"
+tiny_http = "0.12"
+toml = "0.9"
+tray-icon = "0.19"
+ureq = { version = "3", features = ["json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+sentinel-core = { path = "crates/sentinel-core" }
+sentinel-api = { path = "crates/sentinel-api" }
+sentinel-fw = { path = "crates/sentinel-fw" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"

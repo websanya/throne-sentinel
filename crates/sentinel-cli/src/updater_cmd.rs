@@ -1,0 +1,837 @@
+use crate::daemon_ipc::{invoke_elevated_self, is_root, send_control_request};
+use anyhow::{Context, Result, bail};
+use sentinel_api::{
+    ThroneClient, UpdateCheckResult, check_github_update, download_verified_asset,
+    extract_zip_safe, inspect_zip_safe, probe_egress,
+};
+use sentinel_core::{APP_VERSION, ControlRequest, SentinelConfig, config::is_safe_username};
+use serde::Serialize;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+const ROOT_STAGING_PARENT: &str = "/Library/Application Support/Throne Sentinel/tmp";
+
+#[derive(Debug, Serialize)]
+pub struct CombinedUpdateReport {
+    pub throne: ResultSummary,
+    pub sentinel: ResultSummary,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResultSummary {
+    pub ok: bool,
+    pub result: Option<UpdateCheckResult>,
+    pub error: Option<String>,
+}
+
+/// Detects whether the currently running binary is managed by an external package manager
+/// (Homebrew, Cargo-packaged build, or system package manager).
+pub fn detect_package_manager_hint(exe_path: &Path) -> Option<&'static str> {
+    if cfg!(feature = "packaged") {
+        if cfg!(target_os = "macos") {
+            return Some("brew upgrade websanya/tap/throne-sentinel");
+        }
+        return Some("your system package manager");
+    }
+    let s = exe_path.to_string_lossy();
+    if s.starts_with("/opt/homebrew/")
+        || s.starts_with("/usr/local/Cellar/")
+        || s.starts_with("/home/linuxbrew/")
+    {
+        return Some("brew upgrade websanya/tap/throne-sentinel");
+    }
+    if s.starts_with("/usr/bin/") || s.starts_with("/bin/") {
+        return Some("your system package manager");
+    }
+    None
+}
+
+fn create_private_staging_dir(prefix: &str) -> Result<tempfile::TempDir> {
+    #[cfg(target_os = "macos")]
+    if is_root() {
+        let parent = Path::new(ROOT_STAGING_PARENT);
+        if let Ok(meta) = std::fs::symlink_metadata(parent) {
+            if meta.file_type().is_symlink() {
+                bail!(
+                    "refusing symlink at privileged staging directory {}",
+                    parent.display()
+                );
+            }
+        }
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("create staging parent {}", parent.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(parent)
+            .context("create private root staging directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+        }
+        return Ok(dir);
+    }
+
+    let dir = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir()
+        .context("create private staging directory")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(dir)
+}
+
+fn find_file_recursive(dir: &Path, filename: &str, max_depth: usize) -> Option<PathBuf> {
+    let direct = dir.join(filename);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if max_depth == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_file_recursive(&p, filename, max_depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_installed_throne_version(cfg: &SentinelConfig) -> String {
+    if let Ok(client) = ThroneClient::from_config(cfg) {
+        if let Ok(st) = client.status() {
+            if !st.version.trim().is_empty() {
+                return st.version;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let plist = Path::new(&cfg.throne.app_path).join("Contents/Info.plist");
+        if plist.exists() {
+            if let Ok(out) = Command::new("/usr/libexec/PlistBuddy")
+                .args(["-c", "Print :CFBundleShortVersionString"])
+                .arg(&plist)
+                .output()
+            {
+                if out.status.success() {
+                    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !v.is_empty() {
+                        return v;
+                    }
+                }
+            }
+        }
+    }
+    "unknown".to_string()
+}
+
+pub fn run_check_updates(cfg: &SentinelConfig, json_out: bool) -> Result<()> {
+    let proxy = Some(cfg.throne.proxy_addr.as_str());
+    let throne_cur = detect_installed_throne_version(cfg);
+
+    let throne_res = check_github_update(&cfg.throne.github_repo, &throne_cur, proxy);
+    let sentinel_res = check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy);
+
+    if json_out {
+        let report = CombinedUpdateReport {
+            throne: match throne_res {
+                Ok(r) => ResultSummary {
+                    ok: true,
+                    result: Some(r),
+                    error: None,
+                },
+                Err(e) => ResultSummary {
+                    ok: false,
+                    result: None,
+                    error: Some(e.to_string()),
+                },
+            },
+            sentinel: match sentinel_res {
+                Ok(r) => ResultSummary {
+                    ok: true,
+                    result: Some(r),
+                    error: None,
+                },
+                Err(e) => ResultSummary {
+                    ok: false,
+                    result: None,
+                    error: Some(e.to_string()),
+                },
+            },
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+
+    println!("Throne ({}):", cfg.throne.github_repo);
+    match throne_res {
+        Ok(r) => {
+            let badge = if r.update_available {
+                "UPDATE AVAILABLE"
+            } else {
+                "up to date"
+            };
+            println!(
+                "  installed: {}  |  latest: {}  [{}]",
+                r.current_version, r.latest_version, badge
+            );
+            if let Some(a) = &r.asset {
+                println!(
+                    "  asset:     {} ({:.1} MB, sha256={})",
+                    a.name,
+                    a.size as f64 / (1024.0 * 1024.0),
+                    a.sha256
+                        .as_deref()
+                        .map(|s| &s[..12.min(s.len())])
+                        .unwrap_or("none")
+                );
+            }
+            println!("  release:   {}", r.release_url);
+            if r.update_available {
+                println!("  upgrade:   throne-sentinel update-throne");
+            }
+        }
+        Err(e) => println!("  check failed: {e}"),
+    }
+
+    println!("\nThrone Sentinel ({}):", cfg.sentinel.self_github_repo);
+    match sentinel_res {
+        Ok(r) => {
+            let badge = if r.update_available {
+                "UPDATE AVAILABLE"
+            } else {
+                "up to date"
+            };
+            println!(
+                "  installed: {}  |  latest: {}  [{}]",
+                r.current_version, r.latest_version, badge
+            );
+            println!("  release:   {}", r.release_url);
+            if r.update_available {
+                if let Ok(exe) = std::env::current_exe() {
+                    let real = std::fs::canonicalize(&exe).unwrap_or(exe);
+                    if let Some(hint) = detect_package_manager_hint(&real) {
+                        println!("  upgrade:   {hint}");
+                    } else {
+                        println!("  upgrade:   throne-sentinel self-update");
+                    }
+                }
+            }
+        }
+        Err(e) => println!("  not yet published or unreachable: {e}"),
+    }
+
+    Ok(())
+}
+
+fn confirm_prompt(question: &str) -> Result<bool> {
+    print!("{question} [y/N]: ");
+    io::stdout().flush()?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    Ok(matches!(input.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+pub fn run_update_throne(
+    cfg: &SentinelConfig,
+    yes: bool,
+    gui_auth: bool,
+    config_path: Option<&Path>,
+) -> Result<()> {
+    if !is_safe_username(&cfg.sentinel.user) {
+        bail!("invalid sentinel.user '{}'", cfg.sentinel.user);
+    }
+
+    // On macOS, swapping /Applications/Throne.app and restarting LaunchDaemon needs admin rights
+    #[cfg(target_os = "macos")]
+    if gui_auth && !is_root() {
+        let mut args = vec![
+            "update-throne".to_string(),
+            "--yes".to_string(),
+            "--user".to_string(),
+            cfg.sentinel.user.clone(),
+        ];
+        if let Some(c) = config_path {
+            args.insert(0, c.to_string_lossy().to_string());
+            args.insert(0, "--config".to_string());
+        }
+        let out = invoke_elevated_self(&args, true)?;
+        if !out.is_empty() {
+            println!("{out}");
+        }
+        return Ok(());
+    }
+    let _ = (gui_auth, config_path);
+
+    let proxy = Some(cfg.throne.proxy_addr.as_str());
+    let cur = detect_installed_throne_version(cfg);
+    println!("Checking {} (current: {cur})...", cfg.throne.github_repo);
+
+    let check = check_github_update(&cfg.throne.github_repo, &cur, proxy)?;
+    if !check.update_available {
+        println!(
+            "Throne is already up to date (installed {}, latest {}).",
+            check.current_version, check.latest_version
+        );
+        return Ok(());
+    }
+    let asset = check
+        .asset
+        .context("no matching platform release asset found for this OS/architecture")?;
+
+    println!(
+        "Found Throne {} -> {} ({}, {:.1} MB)",
+        check.current_version,
+        check.latest_version,
+        asset.name,
+        asset.size as f64 / (1024.0 * 1024.0)
+    );
+    if let Some(sha) = &asset.sha256 {
+        println!("Expected SHA-256: {sha}");
+    } else {
+        bail!(
+            "release asset {} provides no SHA-256 digest or SHA256SUMS.txt entry (fail-closed)",
+            asset.name
+        );
+    }
+
+    if !yes && !confirm_prompt("Download, verify SHA-256, and atomically upgrade Throne?")? {
+        println!("Cancelled.");
+        return Ok(());
+    }
+
+    let tmp_dir = create_private_staging_dir("throne-upgrade-")?;
+    let zip_path = tmp_dir.path().join(&asset.name);
+    let stage_dir = tmp_dir.path().join("stage");
+    std::fs::create_dir_all(&stage_dir)?;
+
+    println!(
+        "Downloading {} via {}...",
+        asset.name, cfg.throne.proxy_addr
+    );
+    let sha = download_verified_asset(&asset, &zip_path, proxy)?;
+    println!("Verified SHA-256: {sha}");
+
+    #[cfg(target_os = "macos")]
+    {
+        upgrade_throne_macos(cfg, &zip_path, &stage_dir, &check.latest_version)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        extract_zip_safe(&zip_path, &stage_dir)?;
+        println!(
+            "Extracted release to {}. Automated binary swap for this OS is scheduled for v0.2/v0.3.",
+            stage_dir.display()
+        );
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn find_throne_app(dir: &Path) -> Option<PathBuf> {
+    let direct = dir.join("Throne.app");
+    if direct.exists() {
+        return Some(direct);
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().and_then(|n| n.to_str()) == Some("Throne.app") {
+                    return Some(p);
+                }
+                let nested = p.join("Throne.app");
+                if nested.exists() {
+                    return Some(nested);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn is_headless_launchdaemon_loaded() -> bool {
+    Command::new("/bin/launchctl")
+        .args(["print", "system/local.throne.headless"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn lookup_user_uid(user: &str) -> Option<String> {
+    if !is_safe_username(user) {
+        return None;
+    }
+    Command::new("/usr/bin/id")
+        .args(["-u", user])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(target_os = "macos")]
+fn launch_gui_throne(cfg: &SentinelConfig, target_app: &Path) {
+    if is_root() && !cfg.sentinel.user.is_empty() && cfg.sentinel.user != "root" {
+        if let Some(uid) = lookup_user_uid(&cfg.sentinel.user) {
+            let _ = Command::new("/bin/launchctl")
+                .args(["asuser", &uid, "/usr/bin/open", "-g", "-a"])
+                .arg(target_app)
+                .status();
+            return;
+        }
+        eprintln!(
+            "[updater] warning: could not resolve uid for user '{}'",
+            cfg.sentinel.user
+        );
+    } else {
+        let _ = Command::new("/usr/bin/open")
+            .args(["-g", "-a"])
+            .arg(target_app)
+            .status();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn upgrade_throne_macos(
+    cfg: &SentinelConfig,
+    zip_path: &Path,
+    stage_dir: &Path,
+    expected_version: &str,
+) -> Result<()> {
+    // 1. Validate archive paths, symlinks, entry count, and uncompressed size before ditto
+    inspect_zip_safe(zip_path).context("preflight zip archive safety inspection failed")?;
+
+    let out = Command::new("/usr/bin/ditto")
+        .args(["-xk"])
+        .arg(zip_path)
+        .arg(stage_dir)
+        .output()
+        .context("extract Throne.app with ditto")?;
+    if !out.status.success() {
+        bail!(
+            "ditto extraction failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+
+    let new_app =
+        find_throne_app(stage_dir).context("extracted archive did not contain Throne.app")?;
+    let bin = new_app.join("Contents/MacOS/Throne");
+    let bin_meta = std::fs::symlink_metadata(&bin)
+        .with_context(|| format!("invalid Throne.app bundle: missing {}", bin.display()))?;
+    if bin_meta.file_type().is_symlink() || !bin_meta.is_file() {
+        bail!(
+            "invalid Throne.app bundle: {} is not a regular file",
+            bin.display()
+        );
+    }
+
+    let _ = Command::new("/usr/bin/xattr")
+        .args(["-dr", "com.apple.quarantine"])
+        .arg(&new_app)
+        .status();
+
+    // Preserve setuid root:wheel on ThroneCore (verifying regular non-symlink file via lstat first)
+    let core_bin = new_app.join("Contents/MacOS/ThroneCore");
+    if is_root() {
+        if let Ok(core_meta) = std::fs::symlink_metadata(&core_bin) {
+            if core_meta.file_type().is_symlink() || !core_meta.is_file() {
+                bail!(
+                    "refusing to apply setuid to non-regular file {}",
+                    core_bin.display()
+                );
+            }
+            let _ = Command::new("/usr/sbin/chown")
+                .arg("root:wheel")
+                .arg(&core_bin)
+                .status();
+            let _ = Command::new("/bin/chmod")
+                .arg("4755")
+                .arg(&core_bin)
+                .status();
+        }
+    }
+
+    let target_app = PathBuf::from(&cfg.throne.app_path);
+    let backup_app = PathBuf::from(format!("{}.prev", cfg.throne.app_path));
+    let headless_loaded = is_headless_launchdaemon_loaded();
+
+    println!("Stopping Throne cleanly (fail-closed fallback guard remains armed)...");
+    if let Ok(client) = ThroneClient::from_config(cfg) {
+        let _ = client.shutdown();
+    }
+    thread::sleep(Duration::from_secs(2));
+
+    if backup_app.exists() {
+        std::fs::remove_dir_all(&backup_app)
+            .with_context(|| format!("remove stale backup {}", backup_app.display()))?;
+    }
+    if target_app.exists() {
+        std::fs::rename(&target_app, &backup_app).with_context(|| {
+            format!(
+                "backup {} -> {} (try running with sudo if /Applications requires admin)",
+                target_app.display(),
+                backup_app.display()
+            )
+        })?;
+    }
+
+    let mv_ok = std::fs::rename(&new_app, &target_app).is_ok()
+        || Command::new("/bin/mv")
+            .arg(&new_app)
+            .arg(&target_app)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+    if !mv_ok {
+        eprintln!("Swap failed, restoring previous Throne.app...");
+        let _ = std::fs::rename(&backup_app, &target_app);
+        bail!(
+            "failed to move staged Throne.app into {}",
+            target_app.display()
+        );
+    }
+
+    println!("Starting upgraded Throne ({expected_version})...");
+    if headless_loaded {
+        let _ = Command::new("/bin/launchctl")
+            .args(["kickstart", "-k", "system/local.throne.headless"])
+            .status();
+    } else {
+        launch_gui_throne(cfg, &target_app);
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut verified_version: Option<String> = None;
+    while Instant::now() < deadline {
+        thread::sleep(Duration::from_secs(2));
+        if let Ok(client) = ThroneClient::from_config(cfg) {
+            if let Ok(st) = client.status() {
+                if !st.version.is_empty() {
+                    verified_version = Some(st.version);
+                    break;
+                }
+            }
+        }
+    }
+
+    match verified_version {
+        Some(v) => {
+            println!("Throne upgraded to v{v}");
+            let egress = probe_egress(Some(&cfg.throne.proxy_addr));
+            if egress.ok {
+                println!(
+                    "Egress verified: {} ({}, {}ms)",
+                    egress.ip.unwrap_or_default(),
+                    egress.loc.unwrap_or_default(),
+                    egress.latency_ms.unwrap_or(0)
+                );
+            }
+            Ok(())
+        }
+        None => {
+            eprintln!("ERROR: Upgraded Throne did not respond within 25s. Rolling back!");
+            let _ = std::fs::remove_dir_all(&target_app);
+            let _ = std::fs::rename(&backup_app, &target_app);
+            if headless_loaded {
+                let _ = Command::new("/bin/launchctl")
+                    .args(["kickstart", "-k", "system/local.throne.headless"])
+                    .status();
+            } else {
+                launch_gui_throne(cfg, &target_app);
+            }
+            bail!("Throne upgrade rolled back because new binary failed health check")
+        }
+    }
+}
+
+fn rollback_swapped_binaries(swapped: &[(PathBuf, PathBuf)]) {
+    for (dest, bak) in swapped.iter().rev() {
+        if bak.exists() {
+            let _ = std::fs::rename(bak, dest);
+        }
+    }
+}
+
+pub fn run_self_update(
+    cfg: &SentinelConfig,
+    yes: bool,
+    gui_auth: bool,
+    config_path: Option<&Path>,
+) -> Result<()> {
+    if !is_safe_username(&cfg.sentinel.user) {
+        bail!("invalid sentinel.user '{}'", cfg.sentinel.user);
+    }
+
+    // Detect package-managed installs (Homebrew, Cargo-packaged, system packages) BEFORE elevating
+    if let Ok(cur_exe) = std::env::current_exe() {
+        let real_exe = std::fs::canonicalize(&cur_exe).unwrap_or(cur_exe);
+        if let Some(hint) = detect_package_manager_hint(&real_exe) {
+            println!(
+                "throne-sentinel ({}) is managed by a package manager. Upgrade with:\n  {hint}",
+                real_exe.display()
+            );
+            return Ok(());
+        }
+    }
+
+    let sys_bin_dir = PathBuf::from("/Library/Application Support/Throne Sentinel/bin");
+
+    #[cfg(target_os = "macos")]
+    if gui_auth && sys_bin_dir.exists() && !is_root() {
+        let mut args = vec![
+            "self-update".to_string(),
+            "--yes".to_string(),
+            "--user".to_string(),
+            cfg.sentinel.user.clone(),
+        ];
+        if let Some(c) = config_path {
+            args.insert(0, c.to_string_lossy().to_string());
+            args.insert(0, "--config".to_string());
+        }
+        let out = invoke_elevated_self(&args, true)?;
+        if !out.is_empty() {
+            println!("{out}");
+        }
+        return Ok(());
+    }
+    let _ = (gui_auth, config_path);
+
+    let proxy = Some(cfg.throne.proxy_addr.as_str());
+    println!(
+        "Checking {} (current: v{APP_VERSION})...",
+        cfg.sentinel.self_github_repo
+    );
+    let check = check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy)?;
+    if !check.update_available {
+        println!(
+            "throne-sentinel is already up to date (v{}).",
+            check.current_version
+        );
+        return Ok(());
+    }
+    let asset = check
+        .asset
+        .context("no matching platform asset found in throne-sentinel release")?;
+
+    println!(
+        "Update available: v{} -> v{} ({})",
+        check.current_version, check.latest_version, asset.name
+    );
+    if !yes && !confirm_prompt("Download, verify SHA-256, and update throne-sentinel?")? {
+        println!("Cancelled.");
+        return Ok(());
+    }
+
+    let tmp_dir = create_private_staging_dir("sentinel-selfup-")?;
+    let zip_path = tmp_dir.path().join(&asset.name);
+    let stage_dir = tmp_dir.path().join("stage");
+    let sha = download_verified_asset(&asset, &zip_path, proxy)?;
+    println!("Verified SHA-256: {sha}");
+    extract_zip_safe(&zip_path, &stage_dir)?;
+
+    let staged_cli = find_file_recursive(&stage_dir, "throne-sentinel", 3)
+        .context("release archive did not contain throne-sentinel binary")?;
+    let staged_daemon = find_file_recursive(&stage_dir, "throne-sentineld", 3);
+    let staged_tray = find_file_recursive(&stage_dir, "throne-sentinel-tray", 3);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for bin in [&Some(staged_cli.clone()), &staged_daemon, &staged_tray]
+            .into_iter()
+            .flatten()
+        {
+            let _ = std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755));
+            #[cfg(target_os = "macos")]
+            {
+                let _ = Command::new("/usr/bin/xattr")
+                    .args(["-d", "com.apple.quarantine"])
+                    .arg(bin)
+                    .output();
+            }
+        }
+    }
+
+    // Smoke-test staged CLI binary before touching live installation
+    let smoke = Command::new(&staged_cli)
+        .arg("--version")
+        .output()
+        .with_context(|| format!("smoke-test {}", staged_cli.display()))?;
+    if !smoke.status.success() {
+        bail!(
+            "staged throne-sentinel failed --version smoke test: {}",
+            String::from_utf8_lossy(&smoke.stderr).trim()
+        );
+    }
+
+    let mut target_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(cur_exe) = std::env::current_exe() {
+        let real = std::fs::canonicalize(&cur_exe).unwrap_or(cur_exe);
+        if let Some(d) = real.parent() {
+            target_dirs.push(d.to_path_buf());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let user_app_macos = PathBuf::from(format!(
+            "/Users/{}/Applications/ThroneSentinel.app/Contents/MacOS",
+            cfg.sentinel.user
+        ));
+        if user_app_macos.exists() && !target_dirs.contains(&user_app_macos) {
+            target_dirs.push(user_app_macos);
+        }
+        if sys_bin_dir.exists() && !target_dirs.contains(&sys_bin_dir) {
+            target_dirs.push(sys_bin_dir.clone());
+        }
+    }
+
+    let staged_pairs: [(&str, Option<&PathBuf>); 3] = [
+        ("throne-sentinel", Some(&staged_cli)),
+        ("throne-sentineld", staged_daemon.as_ref()),
+        ("throne-sentinel-tray", staged_tray.as_ref()),
+    ];
+
+    let mut swapped: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for dir in &target_dirs {
+        for (name, candidate_opt) in &staged_pairs {
+            let Some(candidate) = candidate_opt else {
+                continue;
+            };
+            let dest = dir.join(name);
+            if !dest.exists() {
+                continue;
+            }
+            let bak = dir.join(format!("{name}.prev"));
+            let _ = std::fs::remove_file(&bak);
+            if let Err(e) = std::fs::rename(&dest, &bak) {
+                rollback_swapped_binaries(&swapped);
+                return Err(e).with_context(|| format!("backup {}", dest.display()));
+            }
+            if let Err(e) = std::fs::copy(candidate, &dest) {
+                let _ = std::fs::rename(&bak, &dest);
+                rollback_swapped_binaries(&swapped);
+                return Err(e).with_context(|| format!("install updated {}", dest.display()));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
+            }
+            swapped.push((dest.clone(), bak));
+            println!("Updated {}", dest.display());
+        }
+    }
+
+    // Restart running daemon and verify health; roll back automatically if daemon fails Ping
+    #[cfg(target_os = "macos")]
+    {
+        let daemon_loaded = Command::new("/bin/launchctl")
+            .args(["print", "system/local.throne-sentinel.daemon"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if is_root() && daemon_loaded {
+            let _ = Command::new("/bin/launchctl")
+                .args(["kickstart", "-k", "system/local.throne-sentinel.daemon"])
+                .status();
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut healthy = false;
+            while Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(500));
+                if let Ok(resp) =
+                    send_control_request(&cfg.sentinel.control_socket, &ControlRequest::Ping)
+                {
+                    if resp.ok {
+                        healthy = true;
+                        break;
+                    }
+                }
+            }
+            if !healthy {
+                eprintln!(
+                    "ERROR: updated throne-sentineld failed health ping within 10s. Rolling back!"
+                );
+                rollback_swapped_binaries(&swapped);
+                let _ = Command::new("/bin/launchctl")
+                    .args(["kickstart", "-k", "system/local.throne-sentinel.daemon"])
+                    .status();
+                bail!("self-update rolled back because throne-sentineld failed health check");
+            }
+        }
+
+        // Defer tray restart slightly in a detached child so tray HTTP/menu handlers finish returning cleanly
+        if let Some(uid) = lookup_user_uid(&cfg.sentinel.user) {
+            let svc = format!("gui/{uid}/local.throne-sentinel.tray");
+            let _ = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "sleep 1; /bin/launchctl kickstart -k \"$1\" >/dev/null 2>&1",
+                    "_",
+                    &svc,
+                ])
+                .spawn();
+        }
+    }
+
+    println!("Updated throne-sentinel to v{}.", check.latest_version);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_homebrew_and_system_managed_paths() {
+        assert_eq!(
+            detect_package_manager_hint(Path::new(
+                "/opt/homebrew/Cellar/throne-sentinel/0.1.0/bin/throne-sentinel"
+            )),
+            Some("brew upgrade websanya/tap/throne-sentinel")
+        );
+        assert_eq!(
+            detect_package_manager_hint(Path::new(
+                "/usr/local/Cellar/throne-sentinel/0.1.0/bin/throne-sentinel"
+            )),
+            Some("brew upgrade websanya/tap/throne-sentinel")
+        );
+        assert_eq!(
+            detect_package_manager_hint(Path::new("/usr/bin/throne-sentinel")),
+            Some("your system package manager")
+        );
+        if !cfg!(feature = "packaged") {
+            assert_eq!(
+                detect_package_manager_hint(Path::new(
+                    "/Library/Application Support/Throne Sentinel/bin/throne-sentinel"
+                )),
+                None
+            );
+        }
+    }
+}
