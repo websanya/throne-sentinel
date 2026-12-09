@@ -133,11 +133,11 @@
       "programmingLanguage": "Rust",
       "operatingSystem": "macOS",
       "applicationCategory": "SecurityApplication",
-      "softwareVersion": "0.1.0",
+      "softwareVersion": "0.2.0",
       "datePublished": "2026-12-09",
       "dateModified": "2026-12-09",
       "license": "https://opensource.org/license/mit",
-      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/throne-sentinel-v0.1.0-macos-arm64.zip",
+      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip",
       "installUrl": "https://github.com/websanya/homebrew-tap",
       "softwareRequirements": "macOS 13+ (Apple Silicon или Intel), Throne 1.4.6+ с включенным локальным API",
       "softwareHelp": "https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md",
@@ -246,7 +246,7 @@
       </nav>
 
       <section class="hero">
-        <span class="eyebrow">Rust · macOS PF · v0.1.0 · MIT</span>
+        <span class="eyebrow">Rust · macOS PF · v0.2.0 · MIT</span>
         <h1>Fail-closed страж и контроллер для Throne headless</h1>
         <p class="lead">Когда Throne работает без окна в режиме --headless, его падение или поздний старт после сна могут выпустить трафик мимо туннеля. throne-sentinel держит отдельный root-якорь macOS PF, сам отслеживает переключение между Wi-Fi и проводным Ethernet и дает легкий меню-бар на Rust, локальный Battle-Card интерфейс и апдейтер с автооткатом. Проверено на Apple Silicon с Throne 1.4.6.</p>
         <div class="pill-row">
@@ -316,8 +316,8 @@ sudo throne-sentinel verify</code></pre>
               <span>Релизы GitHub</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-releases">Копировать</button>
             </div>
-            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/throne-sentinel-v0.1.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.1.0/SHA256SUMS.txt
+            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*</code></pre>
           </div>
@@ -403,7 +403,7 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
             <tr>
               <th scope="row"><code>v0.2.0</code></th>
               <td>macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap</td>
-              <td>В main</td>
+              <td>Текущая</td>
             </tr>
             <tr>
               <th scope="row"><code>v0.3.0</code></th>

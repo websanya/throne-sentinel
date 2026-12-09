@@ -48,7 +48,7 @@ flowchart LR
 | Версия | Состав | Статус |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Выпущена |
-| `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | В `main` (подготовка релиза) |
+| `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | Текущая |
 | `v0.3.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`, пакеты `.deb`/`.rpm`) | В планах |
 | `v0.4.0` | Windows (Windows Filtering Platform, Windows Service, UAC, WinGet/Scoop) | В планах |
 | `v1.0.0` | Нативный десктопный интерфейс на `gpui` вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |
@@ -72,7 +72,7 @@ brew install throne-sentinel
 
 ### Релизы GitHub (автономные бинарники)
 
-Скачайте `throne-sentinel-v0.1.0-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.1.0-macos-amd64.zip` (Intel) со страницы релизов и проверьте контрольную сумму по `SHA256SUMS.txt`:
+Скачайте `throne-sentinel-v0.2.0-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.2.0-macos-amd64.zip` (Intel) со страницы релизов и проверьте контрольную сумму по `SHA256SUMS.txt`:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing

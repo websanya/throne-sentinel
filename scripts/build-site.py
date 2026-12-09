@@ -20,7 +20,7 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.1.0"
+RELEASE_VERSION = "0.2.0"
 RELEASE_DATE = "2026-12-09"
 DATE_PUBLISHED = "2026-12-09"
 
@@ -232,7 +232,7 @@ COPY = {
         "roadmap_headers": ("Version", "Platform and scope", "Status"),
         "roadmap_rows": [
             ("v0.1.0", "macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI", "Released"),
-            ("v0.2.0", "macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives", "In main"),
+            ("v0.2.0", "macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives", "Current"),
             ("v0.3.0", "Linux: nftables inet table throne_sentinel, systemd units, polkit elevation, .deb and .rpm packages", "Planned"),
             ("v0.4.0", "Windows: Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet and Scoop packages", "Planned"),
             ("v1.0.0", "Native gpui desktop window replacing the temporary localhost web UI, signed installers, full 3-OS parity", "Planned"),
@@ -429,7 +429,7 @@ COPY = {
         "roadmap_headers": ("Версия", "Платформа и состав", "Статус"),
         "roadmap_rows": [
             ("v0.1.0", "macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI", "Выпущена"),
-            ("v0.2.0", "macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap", "В main"),
+            ("v0.2.0", "macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap", "Текущая"),
             ("v0.3.0", "Linux: таблица nftables throne_sentinel, юниты systemd, повышение прав через polkit, пакеты .deb и .rpm", "В планах"),
             ("v0.4.0", "Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop", "В планах"),
             ("v1.0.0", "Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС", "В планах"),
@@ -1019,7 +1019,7 @@ def render_llms_txt() -> str:
 - `throne-sentinel` is a companion security guard and operator control plane for the open-source `throneproj/Throne` proxy client running in `--headless` mode. It is not a VPN provider, not a fork of Throne or sing-box, and not affiliated with Sentinel dVPN.
 
 ### Facts
-- Latest published release: `v{RELEASE_VERSION}` (released `{RELEASE_DATE}`, MIT License); `v0.2.0` macOS production changes (`firewall.interface = "auto"`, post-upgrade Throne compatibility contract check, layered config isolation, configurable `default_group`, dynamic `inbound` proxy port, HTTPS egress fallbacks) are merged on `main`.
+- Latest published release: `v{RELEASE_VERSION}` (released `{RELEASE_DATE}`, MIT License) with dynamic `firewall.interface = "auto"`, post-upgrade Throne compatibility contract check, layered config isolation, configurable `default_group`, dynamic `inbound` proxy port, HTTPS egress fallbacks, and prebuilt macOS Homebrew tap archives.
 - Runtime footprint: three Rust binaries (`throne-sentineld` ~1.0 MB, `throne-sentinel` ~2.9 MB, `throne-sentinel-tray` ~3.3 MB, Rust 1.85+ edition 2024, zero Electron).
 - Verified platform: tested live on Apple Silicon macOS against Throne `1.4.6` in `--headless` LaunchDaemon and GUI modes. Linux (`nftables` + `systemd` + `polkit`), Windows (`WFP` + Windows Service + UAC), and a native `gpui` desktop window are planned for `v0.3.0`, `v0.4.0`, and `v1.0.0`.
 - Firewall isolation: root `throne-sentineld` enforces `com.apple/001.throne-sentinel-fallback` behind Throne's `000.throne-guard.*`, holds an independent `pfctl -E` reference token, supports corporate VPN coexistence via root-owned `0700` hooks under a 3s timeout and 64 KiB cap, and authenticates `/var/run/throne-sentineld.sock` (`0600`) with `getpeereid` UID `0`.
