@@ -1,21 +1,35 @@
+#[cfg(target_os = "macos")]
 use crate::daemon_ipc::is_root;
-use anyhow::{Context, Result, bail};
+#[cfg(target_os = "macos")]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use sentinel_api::{ThroneClient, probe_egress};
-use sentinel_core::{
-    DaemonStatus, SentinelConfig,
-    config::{default_config_path, is_safe_username},
-};
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use sentinel_core::config::{default_config_path, is_safe_username};
+use sentinel_core::{DaemonStatus, SentinelConfig};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::process::Command;
+#[cfg(target_os = "macos")]
 use std::thread;
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 const SUPPORT_DIR: &str = "/Library/Application Support/Throne Sentinel";
+#[cfg(target_os = "macos")]
 const LOG_DIR: &str = "/var/log/throne-sentinel";
+#[cfg(target_os = "macos")]
 const HEADLESS_LOG: &str = "/var/log/throne-sentinel/throne-headless.log";
+#[cfg(target_os = "macos")]
 const HEADLESS_ERR_LOG: &str = "/var/log/throne-sentinel/throne-headless.err.log";
+#[cfg(target_os = "macos")]
 const DAEMON_PLIST: &str = "/Library/LaunchDaemons/local.throne-sentinel.daemon.plist";
+#[cfg(target_os = "macos")]
 const HEADLESS_PLIST: &str = "/Library/LaunchDaemons/local.throne.headless.plist";
+#[cfg(target_os = "macos")]
 const PF_REF_FILE: &str = "/var/run/throne-sentinel.pfref";
 
 #[cfg(target_os = "macos")]
@@ -153,6 +167,8 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
             bail!("invalid sentinel.user '{}'", cfg.sentinel.user);
         }
 
+        // Already running as root during explicit `sudo throne-sentinel install`; canonicalize path
+        // nosemgrep: rust.lang.security.current-exe.current-exe
         let cur_exe = std::env::current_exe().context("resolve current executable")?;
         let real_exe = std::fs::canonicalize(&cur_exe).unwrap_or_else(|_| cur_exe.clone());
         let exe_dir = real_exe.parent().context("resolve executable directory")?;

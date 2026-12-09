@@ -78,7 +78,7 @@ jobs:
         run: |
           IMAGE="ghcr.io/google/osv-scanner@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde"
           docker run --rm -v "${{ github.workspace }}:/repo" -w /repo "$IMAGE" \
-            scan source --format sarif --output /repo/osv.sarif --lockfile /repo/Cargo.lock
+            scan source --config /repo/osv-scanner.toml --format sarif --output /repo/osv.sarif --lockfile /repo/Cargo.lock
 
       - name: Upload OSV-Scanner SARIF (public repos / non-fork PRs)
         if: always() && hashFiles('osv.sarif') != '' && github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

@@ -114,17 +114,16 @@ pub fn derive_session_keys(
     mac_s2c.update(client_hello);
     let s2c_res = mac_s2c.finalize().into_bytes();
 
-    let mut k_c2s = [0u8; 32];
-    let mut k_s2c = [0u8; 32];
-    k_c2s.copy_from_slice(&c2s_res);
-    k_s2c.copy_from_slice(&s2c_res);
+    let k_c2s: [u8; 32] = c2s_res.into();
+    let k_s2c: [u8; 32] = s2c_res.into();
     (k_c2s, k_s2c)
 }
 
-fn make_nonce(counter: u64) -> [u8; 12] {
-    let mut n = [0u8; 12];
-    n[4..12].copy_from_slice(&counter.to_be_bytes());
-    n
+pub(crate) fn make_nonce(counter: u64) -> [u8; 12] {
+    let be = counter.to_be_bytes();
+    [
+        0, 0, 0, 0, be[0], be[1], be[2], be[3], be[4], be[5], be[6], be[7],
+    ]
 }
 
 pub struct WireConn {

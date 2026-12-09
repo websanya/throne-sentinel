@@ -1,0 +1,12 @@
+# OSV-Scanner configuration.
+# Only Linux-only GTK3 transitive advisories forced by tao 0.31 / muda 0.15 / tray-icon 0.19
+# (unused at runtime; scheduled for removal with native gpui UI in v1.0.0) are ignored here.
+# All actual security vulnerabilities remain strictly blocking.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0429"
+reason = "Linux-only transitive glib 0.18 via gtk 0.18 (tao/muda/tray-icon); glib::VariantStrIter is never used."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0370"
+reason = "Informational unmaintained notice for compile-time proc-macro-error via Linux-only gtk3-macros/glib-macros."

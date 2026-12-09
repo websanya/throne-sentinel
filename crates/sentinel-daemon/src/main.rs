@@ -1,19 +1,26 @@
-use anyhow::{Context, Result};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::Result;
 use clap::Parser;
 use sentinel_api::ThroneClient;
 use sentinel_core::{
     APP_VERSION, ControlRequest, ControlResponse, DaemonStatus, SentinelConfig, ipc::unix_now,
 };
 use sentinel_fw::{FirewallBackend, create_platform_backend};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+#[cfg(unix)]
 const MAX_CONTROL_REQ_BYTES: usize = 8 * 1024;
+#[cfg(unix)]
 const MAX_CONTROL_CONNS: usize = 16;
 
 #[derive(Debug, Parser)]
@@ -442,6 +449,8 @@ fn check_peer_uid(stream: &std::os::unix::net::UnixStream, expected_uid: u32) ->
     {
         let mut euid: libc::uid_t = u32::MAX;
         let mut egid: libc::gid_t = u32::MAX;
+        // SAFETY: `fd` is a live UnixStream descriptor and `euid`/`egid` are valid stack pointers.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let rc = unsafe { libc::getpeereid(fd, &mut euid, &mut egid) };
         if rc != 0 {
             anyhow::bail!("getpeereid failed");
@@ -460,6 +469,8 @@ fn check_peer_uid(stream: &std::os::unix::net::UnixStream, expected_uid: u32) ->
             gid: u32::MAX,
         };
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: `fd` is a live UnixStream descriptor and `cred`/`len` match `SO_PEERCRED` ABI.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let rc = unsafe {
             libc::getsockopt(
                 fd,
@@ -600,6 +611,7 @@ fn main() -> Result<()> {
     }
 
     let poll_secs = cfg.sentinel.poll_interval_secs;
+    #[cfg(unix)]
     let socket_path = cfg.sentinel.control_socket.clone();
     let initial_status = DaemonStatus {
         at: unix_now(),
@@ -646,7 +658,7 @@ mod tests {
     use super::*;
     use sentinel_core::config::FirewallConfig;
     use sentinel_fw::GuardSnapshot;
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct MockFw {
         fail_next: Arc<AtomicBool>,
@@ -846,6 +858,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (state, _, hook) = make_test_state(dir.path());
         let sock = dir.path().join("control.sock");
+        // SAFETY: `geteuid` is an infallible POSIX getter with no pointer arguments.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let my_uid = unsafe { libc::geteuid() };
 
         start_unix_control_server(

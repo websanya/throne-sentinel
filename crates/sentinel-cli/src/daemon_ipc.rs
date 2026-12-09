@@ -1,7 +1,10 @@
 use anyhow::{Context, Result, bail};
 use sentinel_core::{ControlRequest, ControlResponse, SentinelConfig};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -52,6 +55,7 @@ pub fn send_control_request(_socket_path: &str, _req: &ControlRequest) -> Result
 }
 
 /// Shell-quote a single argument safely for POSIX `/bin/sh`.
+#[cfg(target_os = "macos")]
 pub fn shell_quote(arg: &str) -> String {
     let mut out = String::with_capacity(arg.len() + 2);
     out.push('\'');
@@ -70,7 +74,10 @@ pub fn shell_quote(arg: &str) -> String {
 /// - On macOS with `gui_auth = true`: invokes native macOS Admin/Touch ID prompt via `osascript`.
 /// - On macOS/Linux with `gui_auth = false`: invokes `sudo` (which also uses Touch ID if `pam_tid` is enabled).
 pub fn invoke_elevated_self(args: &[String], gui_auth: bool) -> Result<String> {
-    let exe = std::env::current_exe().context("resolve current executable path")?;
+    // Canonicalize the executable path before passing it to an interactive OS privilege prompt
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let raw_exe = std::env::current_exe().context("resolve current executable path")?;
+    let exe = std::fs::canonicalize(&raw_exe).unwrap_or(raw_exe);
     let exe_str = exe.to_string_lossy().to_string();
 
     #[cfg(target_os = "macos")]

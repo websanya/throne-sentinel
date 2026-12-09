@@ -9,7 +9,12 @@ all-features = true
 
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    # Transitive Linux-only GTK3 bindings pulled by tao 0.31 / muda 0.15 / tray-icon 0.19.
+    # VariantStrIter is never called; removed altogether when migrating tray UI to gpui in v1.0.0.
+    { id = "RUSTSEC-2024-0429", reason = "Linux-only transitive glib 0.18 from gtk3 tray crates; VariantStrIter unused" },
+    { id = "RUSTSEC-2024-0370", reason = "Compile-time proc-macro-error via Linux-only gtk3-macros/glib-macros" },
+]
 
 [licenses]
 version = 2

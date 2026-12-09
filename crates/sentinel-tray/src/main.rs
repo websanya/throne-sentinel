@@ -433,6 +433,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let cfg = SentinelConfig::load(args.config.as_deref())?;
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     #[cfg(target_os = "macos")]
     event_loop.set_activation_policy(ActivationPolicy::Accessory);

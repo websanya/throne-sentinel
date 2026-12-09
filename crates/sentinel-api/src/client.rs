@@ -266,7 +266,7 @@ impl ThroneClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::derive_session_keys;
+    use crate::wire::{derive_session_keys, make_nonce};
     use chacha20poly1305::aead::{Aead, KeyInit, Payload};
     use chacha20poly1305::{ChaCha20Poly1305, Nonce};
     use std::io::{Read, Write};
@@ -306,7 +306,7 @@ mod tests {
                 if stream.read_exact(&mut sealed).is_err() {
                     continue;
                 }
-                let nonce0 = [0u8; 12];
+                let nonce0 = make_nonce(0);
                 let Ok(plain) = rx.decrypt(
                     Nonce::from_slice(&nonce0),
                     Payload {

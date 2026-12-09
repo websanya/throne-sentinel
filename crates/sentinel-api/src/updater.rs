@@ -345,11 +345,15 @@ pub fn inspect_zip_safe_with_limits(
     let mut total_uncompressed: u64 = 0;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
+        let entry_name = entry
+            .name()
+            .map(|n| n.into_owned())
+            .unwrap_or_else(|_| format!("entry#{i}"));
         if entry.enclosed_name().is_none() {
-            bail!("unsafe path in zip archive: {}", entry.name());
+            bail!("unsafe path in zip archive: {entry_name}");
         }
         if entry.is_symlink() || is_zip_symlink(entry.unix_mode()) {
-            bail!("refusing symlink entry in zip archive: {}", entry.name());
+            bail!("refusing symlink entry in zip archive: {entry_name}");
         }
         total_uncompressed = total_uncompressed.saturating_add(entry.size());
         if total_uncompressed > max_total_bytes {
@@ -383,11 +387,15 @@ pub fn extract_zip_safe_with_limits(
     let mut extracted_bytes: u64 = 0;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
+        let entry_name = entry
+            .name()
+            .map(|n| n.into_owned())
+            .unwrap_or_else(|_| format!("entry#{i}"));
         let Some(rel) = entry.enclosed_name() else {
-            bail!("unsafe path in zip archive: {}", entry.name());
+            bail!("unsafe path in zip archive: {entry_name}");
         };
         if entry.is_symlink() || is_zip_symlink(entry.unix_mode()) {
-            bail!("refusing symlink entry in zip archive: {}", entry.name());
+            bail!("refusing symlink entry in zip archive: {entry_name}");
         }
         let out_path = dest_dir.join(&rel);
         if entry.is_dir() {
@@ -397,6 +405,7 @@ pub fn extract_zip_safe_with_limits(
                 std::fs::create_dir_all(parent)?;
             }
             let remaining = max_total_bytes.saturating_sub(extracted_bytes);
+            #[cfg(unix)]
             let mode_opt = entry.unix_mode();
             let mut limited = entry.take(remaining.saturating_add(1));
             let mut out = File::create(&out_path)?;

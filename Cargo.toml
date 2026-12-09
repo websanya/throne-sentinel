@@ -38,7 +38,7 @@ tiny_http = "0.12"
 toml = "0.9"
 tray-icon = "0.19"
 ureq = { version = "3", features = ["json"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 sentinel-core = { path = "crates/sentinel-core" }
 sentinel-api = { path = "crates/sentinel-api" }

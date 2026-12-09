@@ -186,25 +186,28 @@ pub fn refresh_state(
 }
 
 pub fn find_cli_binary() -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
+    let sys_candidates = [
+        PathBuf::from("/Library/Application Support/Throne Sentinel/bin/throne-sentinel"),
+        PathBuf::from("/opt/homebrew/bin/throne-sentinel"),
+        PathBuf::from("/usr/local/bin/throne-sentinel"),
+    ];
+    if let Some(found) = sys_candidates.into_iter().find(|p| p.is_file()) {
+        return Some(found);
+    }
+    // Fall back to sibling binary next to the canonicalized tray executable
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) {
         if let Some(dir) = exe.parent() {
             let sibling = dir.join("throne-sentinel");
-            if sibling.exists() {
+            if sibling.is_file() {
                 return Some(sibling);
             }
         }
     }
-    let candidates = [
-        PathBuf::from("/Library/Application Support/Throne Sentinel/bin/throne-sentinel"),
-        PathBuf::from("/opt/homebrew/bin/throne-sentinel"),
-        PathBuf::from(
-            std::env::var("HOME")
-                .map(|h| format!("{h}/.local/bin/throne-sentinel"))
-                .unwrap_or_default(),
-        ),
-        PathBuf::from("/usr/local/bin/throne-sentinel"),
-    ];
-    candidates.into_iter().find(|p| p.exists())
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(format!("{h}/.local/bin/throne-sentinel")))
+        .filter(|p| p.is_file())
 }
 
 pub fn notify_os(title: &str, body: &str) {
