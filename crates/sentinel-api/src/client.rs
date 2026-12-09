@@ -306,9 +306,9 @@ mod tests {
                 if stream.read_exact(&mut sealed).is_err() {
                     continue;
                 }
-                let nonce0 = make_nonce(0);
+                let nonce0 = Nonce::from(make_nonce(0));
                 let Ok(plain) = rx.decrypt(
-                    Nonce::from_slice(&nonce0),
+                    &nonce0,
                     Payload {
                         msg: &sealed,
                         aad: &len_be,
@@ -388,7 +388,7 @@ mod tests {
                 let resp_len_be = ((resp_bytes.len() + 16) as u32).to_be_bytes();
                 let resp_sealed = tx
                     .encrypt(
-                        Nonce::from_slice(&nonce0),
+                        &nonce0,
                         Payload {
                             msg: &resp_bytes,
                             aad: &resp_len_be,
@@ -406,7 +406,10 @@ mod tests {
 
     #[test]
     fn mock_throne_api_status_profiles_fake_green_and_tests() {
-        let key_bytes = [0x5Au8; 32];
+        use rand::RngCore;
+
+        let mut rng = rand::rng();
+        let key_bytes: [u8; 32] = std::array::from_fn(|_| rng.next_u32() as u8);
         let addr = start_mock_throne_server(key_bytes, 4);
         let client = ThroneClient::new(&addr, ThroneKey::from_raw(key_bytes));
 
@@ -426,7 +429,9 @@ mod tests {
         assert_eq!(job.kind, "speed");
 
         // Wrong key must fail authentication cleanly
-        let bad_client = ThroneClient::new(&addr, ThroneKey::from_raw([0xFFu8; 32]));
+        let mut wrong_key = key_bytes;
+        wrong_key[0] ^= 0xFF;
+        let bad_client = ThroneClient::new(&addr, ThroneKey::from_raw(wrong_key));
         assert!(bad_client.status().is_err());
     }
 }

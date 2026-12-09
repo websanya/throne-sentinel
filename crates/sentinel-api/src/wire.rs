@@ -36,15 +36,13 @@ impl ThroneKey {
         let decoded = URL_SAFE_NO_PAD
             .decode(trimmed.as_bytes())
             .context("invalid Throne API key (expected 43-char base64url without padding)")?;
-        if decoded.len() != KEY_SIZE {
-            bail!(
+        let bytes: [u8; KEY_SIZE] = decoded.try_into().map_err(|v: Vec<u8>| {
+            anyhow!(
                 "invalid Throne API key length: got {} bytes, expected {}",
-                decoded.len(),
+                v.len(),
                 KEY_SIZE
-            );
-        }
-        let mut bytes = [0u8; KEY_SIZE];
-        bytes.copy_from_slice(&decoded);
+            )
+        })?;
         Ok(Self { bytes })
     }
 
@@ -102,13 +100,15 @@ pub fn derive_session_keys(
     server_hello: &[u8; 16],
     client_hello: &[u8; 16],
 ) -> ([u8; 32], [u8; 32]) {
-    let mut mac_c2s = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts 32-byte key");
+    let mut mac_c2s =
+        <HmacSha256 as KeyInit>::new_from_slice(key).expect("HMAC accepts 32-byte key");
     mac_c2s.update(b"throne-api/1 c2s");
     mac_c2s.update(server_hello);
     mac_c2s.update(client_hello);
     let c2s_res = mac_c2s.finalize().into_bytes();
 
-    let mut mac_s2c = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts 32-byte key");
+    let mut mac_s2c =
+        <HmacSha256 as KeyInit>::new_from_slice(key).expect("HMAC accepts 32-byte key");
     mac_s2c.update(b"throne-api/1 s2c");
     mac_s2c.update(server_hello);
     mac_s2c.update(client_hello);
@@ -120,10 +120,8 @@ pub fn derive_session_keys(
 }
 
 pub(crate) fn make_nonce(counter: u64) -> [u8; 12] {
-    let be = counter.to_be_bytes();
-    [
-        0, 0, 0, 0, be[0], be[1], be[2], be[3], be[4], be[5], be[6], be[7],
-    ]
+    let full = u128::from(counter).to_be_bytes();
+    full[4..16].try_into().expect("12-byte nonce slice")
 }
 
 pub struct WireConn {
@@ -184,11 +182,11 @@ impl WireConn {
         }
         let len_be = (sealed_len as u32).to_be_bytes();
         let nonce_bytes = make_nonce(self.tx_counter);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let sealed = self
             .tx_cipher
             .encrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: plaintext,
                     aad: &len_be,
@@ -221,11 +219,11 @@ impl WireConn {
             .context("read Throne response frame body")?;
 
         let nonce_bytes = make_nonce(self.rx_counter);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let plaintext = self
             .rx_cipher
             .decrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: &sealed,
                     aad: &len_be,
@@ -244,17 +242,22 @@ impl WireConn {
 mod tests {
     use super::*;
 
+    fn random_test_array<const N: usize>() -> [u8; N] {
+        let mut rng = rand::rng();
+        std::array::from_fn(|_| rng.next_u32() as u8)
+    }
+
     #[test]
     fn key_redacts_on_debug() {
-        let k = ThroneKey::from_raw([7u8; 32]);
+        let k = ThroneKey::from_raw(random_test_array::<32>());
         assert_eq!(format!("{k:?}"), "ThroneKey(redacted)");
     }
 
     #[test]
     fn session_key_derivation_is_distinct_per_direction() {
-        let k = [0x11u8; 32];
-        let s = [0x22u8; 16];
-        let c = [0x33u8; 16];
+        let k = random_test_array::<32>();
+        let s = random_test_array::<16>();
+        let c = random_test_array::<16>();
         let (c2s, s2c) = derive_session_keys(&k, &s, &c);
         assert_ne!(c2s, s2c);
         assert_eq!(c2s.len(), 32);
@@ -262,23 +265,21 @@ mod tests {
 
     #[test]
     fn aead_roundtrip_matches_protocol() {
-        let k = [0x42u8; 32];
-        let s = [0x01u8; 16];
-        let c = [0x02u8; 16];
+        let k = random_test_array::<32>();
+        let s = random_test_array::<16>();
+        let c = random_test_array::<16>();
         let (k_c2s, _) = derive_session_keys(&k, &s, &c);
         let cipher = ChaCha20Poly1305::new_from_slice(&k_c2s).unwrap();
         let msg = br#"{"method":"GET","path":"/v1/status"}"#;
         let len_be = ((msg.len() + 16) as u32).to_be_bytes();
         let nonce_bytes = make_nonce(0);
+        let nonce = Nonce::from(nonce_bytes);
         let sealed = cipher
-            .encrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload { msg, aad: &len_be },
-            )
+            .encrypt(&nonce, Payload { msg, aad: &len_be })
             .unwrap();
         let opened = cipher
             .decrypt(
-                Nonce::from_slice(&nonce_bytes),
+                &nonce,
                 Payload {
                     msg: &sealed,
                     aad: &len_be,
