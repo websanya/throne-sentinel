@@ -36,7 +36,7 @@ tao = "0.31"
 tempfile = "3"
 tiny_http = "0.12"
 toml = "0.9"
-tray-icon = "0.19"
+tray-icon = "0.26"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
