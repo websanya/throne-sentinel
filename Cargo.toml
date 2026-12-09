@@ -20,7 +20,7 @@ repository = "https://github.com/websanya/throne-sentinel"
 anyhow = "1"
 arboard = "3"
 base64 = "0.22"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 hmac = "0.12"
