@@ -97,10 +97,89 @@ jobs:
             dist/throne-sentinel-${{ github.ref_name }}-macos-${{ matrix.arch }}-brew.tar.gz
           retention-days: 7
 
+  build-linux:
+    name: Build Linux Archives & .deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux tray, TLS, and nftables build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config nftables zip \
+            libdbus-1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run tests before packaging
+        run: cargo test --workspace --all-targets --locked
+
+      - name: Build release binaries
+        run: cargo build --release --workspace --locked
+
+      - name: Validate rendered nftables ruleset
+        run: |
+          ./target/release/throne-sentineld --print-rules > /tmp/sentinel.nft
+          sudo nft -c -f /tmp/sentinel.nft
+
+      - name: Package Linux standalone archives (.zip, .tar.gz) & .deb
+        env:
+          ARCH: ${{ matrix.arch }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          BIN_DIR="target/release"
+          STAGE="dist/linux-${ARCH}"
+          ZIP_ARCHIVE="throne-sentinel-${TAG}-linux-${ARCH}.zip"
+          TAR_ARCHIVE="throne-sentinel-${TAG}-linux-${ARCH}.tar.gz"
+          mkdir -p "$STAGE/packaging/linux"
+          cp "${BIN_DIR}/throne-sentinel" "${BIN_DIR}/throne-sentineld" "${BIN_DIR}/throne-sentinel-tray" "$STAGE/"
+          chmod 755 "$STAGE/throne-sentinel" "$STAGE/throne-sentineld" "$STAGE/throne-sentinel-tray"
+          cp config.example.toml LICENSE README.md "$STAGE/"
+          cp packaging/linux/* "$STAGE/packaging/linux/"
+
+          "$STAGE/throne-sentinel" --version
+          "$STAGE/throne-sentineld" --print-rules | head -n 5
+
+          (
+            cd "$STAGE"
+            zip -r -q "../${ZIP_ARCHIVE}" .
+          )
+          tar -C "$STAGE" -czf "dist/${TAR_ARCHIVE}" .
+          rm -rf "$STAGE"
+
+          # Build .deb with --features packaged so self-update directs users to apt/dpkg
+          cargo build --release -p sentinel-cli --features packaged --locked
+          packaging/linux/build-deb.sh "$VER" "$ARCH" "$BIN_DIR" dist
+          ls -lh dist/
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: |
+            dist/throne-sentinel-${{ github.ref_name }}-linux-${{ matrix.arch }}.zip
+            dist/throne-sentinel-${{ github.ref_name }}-linux-${{ matrix.arch }}.tar.gz
+            dist/throne-sentinel_*_${{ matrix.arch }}.deb
+          retention-days: 7
+
   publish:
     name: Verify, SBOM, SLSA Attest & Publish Release
     runs-on: ubuntu-24.04
-    needs: [build-macos]
+    needs: [build-macos, build-linux]
     permissions:
       contents: write
       id-token: write
@@ -112,17 +191,24 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-macos-*
+          pattern: release-*
           path: dist
           merge-multiple: true
 
       - name: Lint extracted packaging scripts inside release archives
         run: |
-          for archive in dist/throne-sentinel-*.zip; do
+          for archive in dist/throne-sentinel-*-macos-*.zip; do
             tmp="$(mktemp -d)"
             unzip -q "$archive" -d "$tmp"
             bash -n "$tmp/packaging/macos/build-bundle.sh"
             shellcheck -S warning "$tmp/packaging/macos/build-bundle.sh"
+            rm -rf "$tmp"
+          done
+          for archive in dist/throne-sentinel-*-linux-*.zip; do
+            tmp="$(mktemp -d)"
+            unzip -q "$archive" -d "$tmp"
+            bash -n "$tmp/packaging/linux/build-deb.sh"
+            shellcheck -S warning "$tmp/packaging/linux/build-deb.sh"
             rm -rf "$tmp"
           done
 
@@ -139,7 +225,7 @@ jobs:
         run: |
           (
             cd dist
-            sha256sum throne-sentinel-* > SHA256SUMS.txt
+            sha256sum throne-sentinel* > SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
 
@@ -170,7 +256,7 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/throne-sentinel-*
+            dist/throne-sentinel*
             dist/SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -186,7 +272,8 @@ jobs:
           if [ -s /tmp/release-notes.md ]; then
             gh release create "${GITHUB_REF_NAME}" \
               dist/throne-sentinel-*.zip \
-              dist/throne-sentinel-*-brew.tar.gz \
+              dist/throne-sentinel-*.tar.gz \
+              dist/throne-sentinel_*.deb \
               dist/throne-sentinel-*.sbom.cdx.json \
               dist/SHA256SUMS.txt \
               --title "Throne Sentinel ${GITHUB_REF_NAME}" \
@@ -194,7 +281,8 @@ jobs:
           else
             gh release create "${GITHUB_REF_NAME}" \
               dist/throne-sentinel-*.zip \
-              dist/throne-sentinel-*-brew.tar.gz \
+              dist/throne-sentinel-*.tar.gz \
+              dist/throne-sentinel_*.deb \
               dist/throne-sentinel-*.sbom.cdx.json \
               dist/SHA256SUMS.txt \
               --title "Throne Sentinel ${GITHUB_REF_NAME}" \

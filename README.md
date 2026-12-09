@@ -41,7 +41,7 @@ flowchart LR
 
 `throne-sentineld` pairs with Throne's native `000.throne-guard.*` anchor: Throne passes its own tunnel and upstream server packets at priority `000`, while `com.apple/001.throne-sentinel-fallback` blocks everything else on the active WAN interface except LAN, DHCP, and configured coexistence routes. With `firewall.interface = "auto"`, the daemon tracks Wi-Fi, USB-C, and Thunderbolt Ethernet switches dynamically while staying fail closed across sleep/wake transitions. If Throne dies, `001.throne-sentinel-fallback` stays armed until Throne recovers or you run `bypass`, `direct`, `unlock-direct`, or `stop`.
 
-For the full privilege boundary diagram, wire protocol, PF anchor order, and updater contract, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+For the full privilege boundary diagram, wire protocol, PF anchor order, and updater contract, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For Linux `nftables`, `systemd`, and `polkit` details, see [docs/linux-nftables.md](docs/linux-nftables.md).
 
 ## Platform status and roadmap to v1.0.0
 
@@ -49,7 +49,7 @@ For the full privilege boundary diagram, wire protocol, PF anchor order, and upd
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Released |
 | `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Current |
-| `v0.3.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit` + `.deb`/`.rpm`) | Planned |
+| `v0.3.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit` + `.deb`/`.rpm`) | In progress (`main`) |
 | `v0.4.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC + WinGet/Scoop) | Planned |
 | `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, signed installers, full 3-OS release parity | Planned |
 

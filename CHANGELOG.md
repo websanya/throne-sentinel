@@ -4,6 +4,16 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Linux `nftables` fallback guard backend (`table inet throne_sentinel` with `policy drop`, atomic `add table` + `flush table` reloads, `nft -c -f` preflight validation, and zero mutation of foreign UFW, Docker, or firewalld tables).
+- Dynamic Linux WAN interface tracking (`firewall.interface = "auto"`) via `ip -4/-6 route show default` and `ip -o link show up` fallback, ignoring virtual/tunnel/container interfaces and retaining the last valid WAN interface across brief offline gaps.
+- Linux `systemd` service lifecycle (`install [--with-headless]`, `rollback`, `unlock-direct`, `mode gui|headless`, `stop`, `start`, `uninstall [--purge-config]`), hardened `throne-sentineld.service` and `throne-headless.service` units, and Polkit (`pkexec`) desktop privilege elevation policy.
+- Linux `update-throne` compatibility contract verification with `.prev` auto-rollback, Linux `self-update` daemon ping health check, and `notify-send` tray notifications.
+- Linux `.deb` package builder (`packaging/linux/build-deb.sh`), RPM spec (`packaging/linux/throne-sentinel.spec`), real `nft -c -f` CI validation on `ubuntu-24.04`, Linux `amd64`/`arm64` release artifacts, and bilingual `docs/linux-nftables.md` / `docs/linux-nftables.ru.md` guide.
+
 ## [0.2.0] - 2026-12-09
 
 macOS production release with dynamic WAN interface tracking, Throne upgrade contract verification, layered config isolation, prebuilt Homebrew tap packages, and bilingual documentation.

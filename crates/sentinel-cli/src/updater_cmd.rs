@@ -1,26 +1,32 @@
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::daemon_ipc::{invoke_elevated_self, is_root, send_control_request};
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "macos")]
+use sentinel_api::inspect_zip_safe;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sentinel_api::probe_egress_with_endpoints;
 use sentinel_api::{
     EgressResult, ThroneClient, ThroneStatus, UpdateCheckResult, check_github_update,
     download_verified_asset, effective_proxy_addr, extract_zip_safe,
 };
-#[cfg(target_os = "macos")]
-use sentinel_api::{inspect_zip_safe, probe_egress_with_endpoints};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use sentinel_core::ControlRequest;
 use sentinel_core::{APP_VERSION, SentinelConfig, config::is_safe_username};
+#[cfg(target_os = "linux")]
+use sentinel_fw::linux_nft::LinuxNftBackend;
 use serde::Serialize;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::thread;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 const ROOT_STAGING_PARENT: &str = "/Library/Application Support/Throne Sentinel/tmp";
+#[cfg(target_os = "linux")]
+const ROOT_STAGING_PARENT: &str = "/var/lib/throne-sentinel/tmp";
 
 #[derive(Debug, Serialize)]
 pub struct CombinedUpdateReport {
@@ -58,7 +64,7 @@ pub fn detect_package_manager_hint(exe_path: &Path) -> Option<&'static str> {
 }
 
 fn create_private_staging_dir(prefix: &str) -> Result<tempfile::TempDir> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if is_root() {
         let parent = Path::new(ROOT_STAGING_PARENT);
         if let Ok(meta) = std::fs::symlink_metadata(parent) {
@@ -156,8 +162,8 @@ fn resolve_live_proxy_addr(cfg: &SentinelConfig) -> String {
 
 /// Evaluates the post-upgrade Throne compatibility contract before accepting an upgrade.
 /// Fails closed (triggering automatic `.prev` rollback) if any required capability,
-/// tunnel/kill-switch invariant, native PF anchor, or live egress check regresses.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// tunnel/kill-switch invariant, native firewall guard, or live egress check regresses.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub fn evaluate_upgrade_contract(
     status: &ThroneStatus,
     expect_headless: bool,
@@ -191,7 +197,7 @@ pub fn evaluate_upgrade_contract(
             );
         }
         if native_guard_present == Some(false) {
-            bail!("upgraded Throne did not arm native PF anchor 000.throne-guard.*");
+            bail!("upgraded Throne did not arm native firewall guard");
         }
         if let Some(eg) = egress {
             if !eg.offline && !eg.ok {
@@ -353,8 +359,8 @@ pub fn run_update_throne(
         bail!("invalid sentinel.user '{}'", cfg.sentinel.user);
     }
 
-    // On macOS, swapping /Applications/Throne.app and restarting LaunchDaemon needs admin rights
-    #[cfg(target_os = "macos")]
+    // Swapping system Throne installation and restarting daemon requires elevated privileges
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if gui_auth && !is_root() {
         let mut args = vec![
             "update-throne".to_string(),
@@ -425,11 +431,15 @@ pub fn run_update_throne(
     {
         upgrade_throne_macos(cfg, &zip_path, &stage_dir, &check.latest_version)?;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        upgrade_throne_linux(cfg, &zip_path, &stage_dir, &check.latest_version)?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         extract_zip_safe(&zip_path, &stage_dir)?;
         println!(
-            "Extracted release to {}. Automated binary swap for this OS is scheduled for v0.2/v0.3.",
+            "Extracted release to {}. Automated binary swap for Windows is scheduled for v0.4.",
             stage_dir.display()
         );
     }
@@ -742,6 +752,247 @@ fn upgrade_throne_macos(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_linux_systemd_active(unit: &str) -> bool {
+    let bin = if Path::new("/usr/bin/systemctl").is_file() {
+        "/usr/bin/systemctl"
+    } else {
+        "systemctl"
+    };
+    Command::new(bin)
+        .args(["is-active", "--quiet", unit])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn restart_linux_systemd(unit: &str) -> bool {
+    let bin = if Path::new("/usr/bin/systemctl").is_file() {
+        "/usr/bin/systemctl"
+    } else {
+        "systemctl"
+    };
+    Command::new(bin)
+        .args(["restart", unit])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn upgrade_throne_linux(
+    cfg: &SentinelConfig,
+    archive_path: &Path,
+    stage_dir: &Path,
+    expected_version: &str,
+) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let name_lower = archive_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if name_lower.ends_with(".zip") {
+        extract_zip_safe(archive_path, stage_dir)?;
+    } else {
+        bail!(
+            "unsupported Linux Throne archive format '{}' (expected .zip)",
+            archive_path.display()
+        );
+    }
+
+    let staged_throne = find_file_recursive(stage_dir, "Throne", 3)
+        .context("extracted archive did not contain Throne binary")?;
+    let staged_root = staged_throne
+        .parent()
+        .context("resolve extracted Throne root directory")?
+        .to_path_buf();
+
+    let bin_meta = std::fs::symlink_metadata(&staged_throne)?;
+    if bin_meta.file_type().is_symlink() || !bin_meta.is_file() {
+        bail!("invalid Throne archive: Throne binary is not a regular file");
+    }
+    let _ = std::fs::set_permissions(&staged_throne, std::fs::Permissions::from_mode(0o755));
+    let staged_core = staged_root.join("ThroneCore");
+    if let Ok(core_meta) = std::fs::symlink_metadata(&staged_core) {
+        if core_meta.is_file() && !core_meta.file_type().is_symlink() {
+            let _ = std::fs::set_permissions(&staged_core, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let target_dir = PathBuf::from(&cfg.throne.app_path);
+    let backup_dir = PathBuf::from(format!("{}.prev", cfg.throne.app_path));
+    let headless_active = is_linux_systemd_active("throne-headless.service");
+
+    let mut was_running = false;
+    let mut prev_profile_id: Option<i64> = None;
+    let mut prev_tun = true;
+    println!("Stopping Throne cleanly (fail-closed nftables fallback remains armed)...");
+    if let Ok(client) = ThroneClient::from_config(cfg) {
+        if let Ok(st) = client.status() {
+            was_running = st.state == "running" && st.core;
+            prev_profile_id = st.profile.map(|p| p.id);
+            prev_tun = st.tun;
+        }
+        let _ = client.shutdown();
+    }
+    thread::sleep(Duration::from_secs(2));
+
+    if backup_dir.exists() {
+        std::fs::remove_dir_all(&backup_dir)
+            .with_context(|| format!("remove stale backup {}", backup_dir.display()))?;
+    }
+    if target_dir.exists() {
+        std::fs::rename(&target_dir, &backup_dir).with_context(|| {
+            format!(
+                "backup {} -> {} (try running with sudo if {} requires root)",
+                target_dir.display(),
+                backup_dir.display(),
+                target_dir.display()
+            )
+        })?;
+    }
+    if let Some(parent) = target_dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let mv_ok = std::fs::rename(&staged_root, &target_dir).is_ok()
+        || Command::new("mv")
+            .arg(&staged_root)
+            .arg(&target_dir)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    if !mv_ok {
+        eprintln!("Swap failed, restoring previous Throne directory...");
+        let _ = std::fs::rename(&backup_dir, &target_dir);
+        bail!(
+            "failed to move staged Throne directory into {}",
+            target_dir.display()
+        );
+    }
+
+    println!("Starting upgraded Throne ({expected_version})...");
+    if headless_active {
+        let _ = restart_linux_systemd("throne-headless.service");
+    } else {
+        println!(
+            "Upgraded {} (re-launch desktop Throne GUI to finish starting).",
+            target_dir.display()
+        );
+        return Ok(());
+    }
+
+    let api_deadline = Instant::now() + Duration::from_secs(25);
+    let mut initial_status: Option<ThroneStatus> = None;
+    while Instant::now() < api_deadline {
+        thread::sleep(Duration::from_secs(2));
+        if let Ok(client) = ThroneClient::from_config(cfg) {
+            if let Ok(st) = client.status() {
+                if !st.version.trim().is_empty() {
+                    initial_status = Some(st);
+                    break;
+                }
+            }
+        }
+    }
+
+    if was_running {
+        if let Some(ref st) = initial_status {
+            if let Ok(client) = ThroneClient::from_config(cfg) {
+                if st.kill_switch != "armed" {
+                    let _ = client.set_kill_switch(true);
+                }
+                if st.state != "running" || !st.core {
+                    if let Some(pid) = prev_profile_id {
+                        let _ = client.connect_profile(pid, false);
+                    } else {
+                        let _ = client.connect_last(false);
+                    }
+                }
+                if prev_tun && !st.tun {
+                    let _ = client.set_tun(true);
+                }
+            }
+        }
+    }
+
+    let mut verified: Option<(ThroneStatus, Option<EgressResult>)> = None;
+    let mut last_failure = String::from("upgraded Throne API did not respond within 25s");
+
+    if initial_status.is_some() {
+        let contract_deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < contract_deadline {
+            match ThroneClient::from_config(cfg).and_then(|c| c.status()) {
+                Ok(st) => {
+                    let native_guard = LinuxNftBackend::detect_native_guard();
+                    let egress = if was_running {
+                        let proxy = effective_proxy_addr(cfg, Some(&st));
+                        Some(probe_egress_with_endpoints(
+                            Some(&proxy),
+                            &cfg.throne.egress_endpoints,
+                        ))
+                    } else {
+                        None
+                    };
+                    match evaluate_upgrade_contract(
+                        &st,
+                        headless_active,
+                        was_running,
+                        native_guard,
+                        egress.as_ref(),
+                    ) {
+                        Ok(()) => {
+                            verified = Some((st, egress));
+                            break;
+                        }
+                        Err(e) => {
+                            last_failure = e.to_string();
+                        }
+                    }
+                }
+                Err(e) => {
+                    last_failure = format!("Throne API status error: {e}");
+                }
+            }
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    match verified {
+        Some((st, egress_opt)) => {
+            println!(
+                "Throne upgraded to v{} (contract PASS: headless={}, state={}, kill_switch={})",
+                st.version, st.capabilities.headless, st.state, st.kill_switch
+            );
+            if let Some(egress) = egress_opt {
+                if egress.ok {
+                    println!(
+                        "Egress verified: {} ({}, {}ms)",
+                        egress.ip.unwrap_or_default(),
+                        egress.loc.unwrap_or_else(|| "-".into()),
+                        egress.latency_ms.unwrap_or(0)
+                    );
+                } else if egress.offline {
+                    println!("Egress check skipped (network offline)");
+                }
+            }
+            Ok(())
+        }
+        None => {
+            eprintln!(
+                "ERROR: Upgraded Throne failed compatibility contract ({last_failure}). Rolling back!"
+            );
+            let _ = std::fs::remove_dir_all(&target_dir);
+            let _ = std::fs::rename(&backup_dir, &target_dir);
+            let _ = restart_linux_systemd("throne-headless.service");
+            bail!("Throne upgrade rolled back: {last_failure}")
+        }
+    }
+}
+
 fn rollback_swapped_binaries(swapped: &[(PathBuf, PathBuf)]) {
     for (dest, bak) in swapped.iter().rev() {
         if bak.exists() {
@@ -775,8 +1026,10 @@ pub fn run_self_update(
 
     #[cfg(target_os = "macos")]
     let sys_bin_dir = PathBuf::from("/Library/Application Support/Throne Sentinel/bin");
+    #[cfg(target_os = "linux")]
+    let sys_bin_dir = PathBuf::from("/usr/local/lib/throne-sentinel/bin");
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if gui_auth && sys_bin_dir.exists() && !is_root() {
         let mut args = vec![
             "self-update".to_string(),
@@ -887,6 +1140,12 @@ pub fn run_self_update(
             target_dirs.push(sys_bin_dir.clone());
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        if sys_bin_dir.exists() && !target_dirs.contains(&sys_bin_dir) {
+            target_dirs.push(sys_bin_dir.clone());
+        }
+    }
 
     let staged_pairs: [(&str, Option<&PathBuf>); 3] = [
         ("throne-sentinel", Some(&staged_cli)),
@@ -975,6 +1234,35 @@ pub fn run_self_update(
                     &svc,
                 ])
                 .spawn();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if is_root() && is_linux_systemd_active("throne-sentineld.service") {
+            let _ = restart_linux_systemd("throne-sentineld.service");
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut healthy = false;
+            while Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(500));
+                if let Ok(resp) =
+                    send_control_request(&cfg.sentinel.control_socket, &ControlRequest::Ping)
+                {
+                    if resp.ok {
+                        healthy = true;
+                        break;
+                    }
+                }
+            }
+            if !healthy {
+                eprintln!(
+                    "ERROR: updated throne-sentineld failed health ping within 10s. Rolling back!"
+                );
+                rollback_swapped_binaries(&swapped);
+                let _ = restart_linux_systemd("throne-sentineld.service");
+                bail!("self-update rolled back because throne-sentineld failed health check");
+            }
         }
     }
 

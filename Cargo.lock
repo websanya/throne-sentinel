@@ -2251,6 +2251,7 @@ dependencies = [
  "clap",
  "sentinel-api",
  "sentinel-core",
+ "sentinel-fw",
  "serde",
  "serde_json",
  "tempfile",
