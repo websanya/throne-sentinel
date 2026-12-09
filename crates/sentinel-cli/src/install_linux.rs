@@ -50,7 +50,8 @@ UMask=0022
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
-ReadWritePaths=/run /var/run /var/log/throne-sentinel
+LogsDirectory=throne-sentinel
+ReadWritePaths=/run /var/run -/var/log/throne-sentinel
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
 StandardOutput=journal
 StandardError=journal
@@ -121,6 +122,7 @@ pub fn render_polkit_policy(cli_bin: &str) -> String {
 }
 
 /// Resolves the Throne binary path inside a Linux installation directory or direct executable path.
+/// Handles both `/opt/Throne` (upstream default) and `/opt/throne` cleanly on case-sensitive filesystems.
 pub fn resolve_linux_throne_bin(app_path: &str) -> String {
     let p = std::path::Path::new(app_path);
     if p.is_file() {
@@ -130,7 +132,14 @@ pub fn resolve_linux_throne_bin(app_path: &str) -> String {
     if nested.is_file() {
         return nested.to_string_lossy().to_string();
     }
-    format!("{}/Throne", app_path.trim_end_matches('/'))
+    let trimmed = app_path.trim_end_matches('/');
+    if trimmed == "/opt/Throne" && std::path::Path::new("/opt/throne/Throne").is_file() {
+        return "/opt/throne/Throne".to_string();
+    }
+    if trimmed == "/opt/throne" && std::path::Path::new("/opt/Throne/Throne").is_file() {
+        return "/opt/Throne/Throne".to_string();
+    }
+    format!("{trimmed}/Throne")
 }
 
 #[cfg(target_os = "linux")]
@@ -161,7 +170,7 @@ fn run_systemctl(args: &[&str]) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn wait_for_throne_exit(max_secs: u64) {
+pub(crate) fn wait_for_throne_exit(max_secs: u64) {
     let deadline = Instant::now() + Duration::from_secs(max_secs);
     while Instant::now() < deadline {
         let throne_up = Command::new("pgrep")
@@ -285,10 +294,28 @@ fn install_linux_binaries() -> Result<(PathBuf, PathBuf)> {
         let _ = std::fs::set_permissions(&dst_tray, std::fs::Permissions::from_mode(0o755));
     }
 
-    // Convenience symlink in /usr/local/bin if not already occupied by another installation
+    // Convenience symlinks in /usr/local/bin if not already occupied by another installation
     let usr_local_link = Path::new("/usr/local/bin/throne-sentinel");
     if !usr_local_link.exists() {
         let _ = std::os::unix::fs::symlink(&dst_cli, usr_local_link);
+    }
+    if dst_tray.is_file() {
+        let usr_local_tray = Path::new("/usr/local/bin/throne-sentinel-tray");
+        if !usr_local_tray.exists() {
+            let _ = std::os::unix::fs::symlink(&dst_tray, usr_local_tray);
+        }
+        let desktop_dir = Path::new("/usr/local/share/applications");
+        if std::fs::create_dir_all(desktop_dir).is_ok() {
+            let desktop = format!(
+                "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Throne Sentinel\nGenericName=VPN Guard Tray\nComment=Fail-closed guard controller and diagnostics for Throne\nIcon=network-vpn\nExec={}\nTerminal=false\nCategories=Network;Security;Utility;\nStartupNotify=false\n",
+                dst_tray.display()
+            );
+            let _ = write_root_file(
+                &desktop_dir.join("throne-sentinel.desktop"),
+                &desktop,
+                0o644,
+            );
+        }
     }
 
     Ok((dst_daemon, dst_cli))
@@ -327,6 +354,20 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
         let toml_text = toml::to_string_pretty(cfg).context("serialize default config")?;
         write_root_file(&cfg_path, &toml_text, 0o644)?;
         println!("Created default config at {}", cfg_path.display());
+    } else if let Ok(raw) = std::fs::read_to_string(&cfg_path) {
+        if raw.contains("/Applications/Throne.app") {
+            eprintln!(
+                "[install] warning: {} contains macOS path /Applications/Throne.app; update throne.app_path to /opt/Throne",
+                cfg_path.display()
+            );
+        }
+        if raw.contains("user = \"\"") && cfg.sentinel.user != "root" {
+            eprintln!(
+                "[install] warning: {} has empty sentinel.user; set user = \"{}\" so root throne-sentineld can find your Throne api.key",
+                cfg_path.display(),
+                cfg.sentinel.user
+            );
+        }
     }
 
     if !yes {
@@ -413,17 +454,17 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
             }
         } else {
             eprintln!(
-                "ERROR: throne-headless.service did not report ready within 25s; disabling headless unit."
+                "ERROR: throne-headless.service did not report ready within 25s; rolling back sentinel daemons so you are not locked out!"
             );
-            let _ = run_systemctl(&["disable", "--now", "throne-headless.service"]);
+            let _ = run_rollback(cfg);
             bail!(
-                "throne-headless.service failed readiness check (inspect `journalctl -u throne-headless`)"
+                "throne-headless.service failed readiness check; rolled back cleanly (inspect `journalctl -u throne-headless`)"
             );
         }
     }
 
     println!("Linux systemd installation complete. Running verification...");
-    let _ = crate::install_macos::run_verify(cfg);
+    crate::install_macos::run_verify(cfg)?;
     Ok(())
 }
 
@@ -495,7 +536,7 @@ pub fn run_unlock_direct(
 }
 
 #[cfg(target_os = "linux")]
-fn launch_gui_throne_linux(cfg: &SentinelConfig) -> Result<()> {
+pub(crate) fn launch_gui_throne_linux(cfg: &SentinelConfig) -> Result<()> {
     let throne_bin = resolve_linux_throne_bin(&cfg.throne.app_path);
     if !Path::new(&throne_bin).is_file() {
         bail!("Throne GUI binary not found at {throne_bin}");
@@ -531,14 +572,27 @@ fn launch_gui_throne_linux(cfg: &SentinelConfig) -> Result<()> {
             "runuser"
         };
         let xdg_runtime = format!("/run/user/{uid}");
-        Command::new(runuser)
-            .args(["-u", user, "--", &throne_bin])
+        let mut cmd = Command::new(runuser);
+        cmd.args(["-u", user, "--", &throne_bin])
             .env("XDG_RUNTIME_DIR", &xdg_runtime)
             .env(
-                "DISPLAY",
-                std::env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string()),
-            )
-            .spawn()
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={xdg_runtime}/bus"),
+            );
+        if let Ok(disp) = std::env::var("DISPLAY") {
+            cmd.env("DISPLAY", disp);
+        } else {
+            cmd.env("DISPLAY", ":0");
+        }
+        if let Ok(wd) = std::env::var("WAYLAND_DISPLAY") {
+            cmd.env("WAYLAND_DISPLAY", wd);
+        } else if Path::new(&format!("{xdg_runtime}/wayland-0")).exists() {
+            cmd.env("WAYLAND_DISPLAY", "wayland-0");
+        }
+        if let Ok(xauth) = std::env::var("XAUTHORITY") {
+            cmd.env("XAUTHORITY", xauth);
+        }
+        cmd.spawn()
             .with_context(|| format!("launch {throne_bin} as user {user}"))?;
     }
     Ok(())
@@ -594,20 +648,30 @@ pub fn run_switch_mode(
 
         launch_gui_throne_linux(cfg)?;
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut gui_ready = false;
         while Instant::now() < deadline {
             thread::sleep(Duration::from_secs(1));
             if let Ok(client) = ThroneClient::from_config(cfg) {
                 if let Ok(s) = client.status() {
                     if !s.capabilities.headless && s.core {
+                        gui_ready = true;
                         break;
                     }
                 }
             }
         }
-        if prev_profile_id.is_some() {
-            ensure_throne_resumed(cfg, prev_profile_id, prev_tun, true);
+        if gui_ready {
+            if prev_profile_id.is_some() {
+                ensure_throne_resumed(cfg, prev_profile_id, prev_tun, true);
+            }
+            println!(
+                "Switched to Throne GUI. throne-headless.service disabled until you switch back."
+            );
+        } else {
+            eprintln!(
+                "WARNING: throne-headless.service was stopped, but desktop Throne GUI API did not respond within 20s (launch Throne manually from your desktop session)."
+            );
         }
-        println!("Switched to Throne GUI. throne-headless.service disabled until you switch back.");
     } else {
         if !Path::new(LINUX_HEADLESS_UNIT).exists() {
             bail!(
@@ -814,21 +878,33 @@ pub fn run_uninstall(
     run_rollback(cfg)?;
     wait_for_throne_exit(10);
 
-    let _ = std::fs::remove_file(LINUX_POLKIT_POLICY);
-    let _ = std::fs::remove_dir_all(LINUX_LIB_DIR);
-
-    let usr_local_link = Path::new("/usr/local/bin/throne-sentinel");
-    if let Ok(meta) = std::fs::symlink_metadata(usr_local_link) {
-        if meta.file_type().is_symlink() {
-            if let Ok(target) = std::fs::read_link(usr_local_link) {
-                if target.to_string_lossy().contains("throne-sentinel") {
-                    let _ = std::fs::remove_file(usr_local_link);
+    let is_system_packaged = Path::new("/usr/bin/throne-sentinel").is_file();
+    if !is_system_packaged {
+        let _ = std::fs::remove_file(LINUX_POLKIT_POLICY);
+        let _ = std::fs::remove_dir_all(LINUX_LIB_DIR);
+        let _ = std::fs::remove_file("/usr/local/share/applications/throne-sentinel.desktop");
+        for link in [
+            "/usr/local/bin/throne-sentinel",
+            "/usr/local/bin/throne-sentinel-tray",
+        ] {
+            let p = Path::new(link);
+            if let Ok(meta) = std::fs::symlink_metadata(p) {
+                if meta.file_type().is_symlink() {
+                    if let Ok(target) = std::fs::read_link(p) {
+                        if target.to_string_lossy().contains("throne-sentinel") {
+                            let _ = std::fs::remove_file(p);
+                        }
+                    }
                 }
             }
         }
     }
 
-    if purge_config {
+    if is_system_packaged {
+        println!(
+            "Stopped daemons and removed table inet throne_sentinel. Remove the system package with `sudo apt remove throne-sentinel` (or `sudo apt purge throne-sentinel`)."
+        );
+    } else if purge_config {
         let _ = std::fs::remove_dir_all(LINUX_ETC_DIR);
         let _ = std::fs::remove_dir_all(LINUX_LOG_DIR);
         println!(
@@ -857,6 +933,7 @@ mod tests {
         assert!(unit.contains(
             "ExecStart=/usr/bin/throne-sentineld --config /etc/throne-sentinel/config.toml"
         ));
+        assert!(unit.contains("LogsDirectory=throne-sentinel"));
         assert!(unit.contains("ProtectSystem=strict"));
         assert!(unit.contains("ProtectHome=read-only"));
         assert!(unit.contains("PrivateTmp=yes"));
@@ -897,12 +974,12 @@ mod tests {
     #[test]
     fn resolves_linux_throne_binary_path() {
         assert_eq!(
-            resolve_linux_throne_bin("/opt/throne"),
-            "/opt/throne/Throne"
+            resolve_linux_throne_bin("/opt/Throne"),
+            "/opt/Throne/Throne"
         );
         assert_eq!(
-            resolve_linux_throne_bin("/opt/throne/"),
-            "/opt/throne/Throne"
+            resolve_linux_throne_bin("/opt/Throne/"),
+            "/opt/Throne/Throne"
         );
     }
 }

@@ -69,13 +69,21 @@ sudo ./throne-sentinel install --with-headless
 
 `install` places binaries in `/usr/local/lib/throne-sentinel/bin/`, writes `/etc/systemd/system/throne-sentineld.service` and the Polkit policy `/usr/share/polkit-1/actions/io.github.websanya.throne-sentinel.policy`, starts the daemon, and runs `verify`.
 
-## Hardening and Polkit elevation
+## Hardening, desktop GUI, and Polkit elevation
 
-`throne-sentineld.service` starts `Before=network-pre.target` with `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, and `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE`.
+`throne-sentineld.service` starts `Before=network-pre.target` with `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `LogsDirectory=throne-sentinel`, and `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE`.
 
 When `--with-headless` is enabled, `throne-headless.service` runs `Throne --headless` as `sentinel.user` with `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW`. Keeping file ownership on the desktop user avoids permission conflicts when switching between `throne-sentinel mode gui` and `throne-sentinel mode headless`.
 
 Desktop tray actions (`bypass`, `direct`, `lock`, `mode`, `stop`, `start`) elevate via `/usr/bin/pkexec` using the installed Polkit policy. On headless servers without Polkit, run the same CLI commands under `sudo`.
+
+Known Linux desktop and networking caveats:
+
+- Vanilla GNOME hides AppIndicator tray icons until `gnome-shell-extension-appindicator` is enabled. On KDE Plasma, XFCE, Cinnamon, and MATE the tray icon appears out of the box once `libayatana-appindicator3-1` (recommended by the `.deb`) is installed.
+- Minimal tiling window managers (Sway, i3, Hyprland) require a running Polkit authentication agent for `--gui-auth` buttons in the tray; without one, `pkexec` exits with a missing-agent error and privileged commands should be run via `sudo` in a terminal.
+- On pure Wayland sessions without XWayland, install `wl-clipboard` (`wl-copy`) so the tray's copy-diagnostics action works reliably.
+- Because Netfilter evaluates every `output` base chain regardless of earlier `accept` verdicts, Throne must run in TUN mode (routing via `tun*`/`throne*`/`singbox*` with `SO_MARK != 0` on upstream sockets). System-proxy-only mode without TUN requires explicit `allow_cidrs`, `coexistence`, or `bypass`.
+- If a system `nftables.service` script runs `flush ruleset` after `throne-sentineld.service` starts at boot, `throne-sentineld` re-creates `table inet throne_sentinel` on its next reconcile tick (`poll_interval_secs`, default 3 seconds).
 
 ## Recovery and clean removal
 

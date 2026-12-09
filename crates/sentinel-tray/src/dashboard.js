@@ -122,7 +122,7 @@
           s.throne_update.latest_version,
           s.throne_update.release_url,
           'update_throne',
-          'Install Throne Update (Touch ID)'
+          'Install Throne Update (Admin)'
         ));
       }
       if (s.sentinel_update && s.sentinel_update.update_available) {
@@ -205,7 +205,7 @@
         const rows = [
           kvRow('Backend', d.backend),
           kvRow('Mode', modeNode),
-          kvRow('Fallback PF', d.fallback_active ? pill('ok', 'ARMED') : pill('warn', 'OFF')),
+          kvRow('Fallback Guard', d.fallback_active ? pill('ok', 'ARMED') : pill('warn', 'OFF')),
           kvRow('Native Guard', nativeText),
         ];
         if (d.active_interface) {

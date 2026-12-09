@@ -9,6 +9,8 @@ Requires:       nftables
 Requires:       systemd
 Recommends:     polkit
 Recommends:     libnotify
+Recommends:     gtk3
+Recommends:     libayatana-appindicator-gtk3
 
 %description
 Throne Sentinel enforces a fail-closed nftables fallback guard
@@ -19,7 +21,7 @@ and local web dashboard for Throne headless and GUI deployments.
 install -D -m 0755 %{_sourcedir}/throne-sentinel %{buildroot}%{_bindir}/throne-sentinel
 install -D -m 0755 %{_sourcedir}/throne-sentineld %{buildroot}%{_bindir}/throne-sentineld
 install -D -m 0755 %{_sourcedir}/throne-sentinel-tray %{buildroot}%{_bindir}/throne-sentinel-tray
-install -D -m 0644 %{_sourcedir}/config.example.toml %{buildroot}%{_sysconfdir}/throne-sentinel/config.toml
+install -D -m 0644 %{_sourcedir}/config.linux.toml %{buildroot}%{_sysconfdir}/throne-sentinel/config.toml
 install -D -m 0644 %{_sourcedir}/throne-sentineld.service %{buildroot}%{_unitdir}/throne-sentineld.service
 install -D -m 0644 %{_sourcedir}/io.github.websanya.throne-sentinel.policy %{buildroot}%{_datadir}/polkit-1/actions/io.github.websanya.throne-sentinel.policy
 install -D -m 0644 %{_sourcedir}/throne-sentinel.desktop %{buildroot}%{_datadir}/applications/throne-sentinel.desktop

@@ -7,7 +7,13 @@ use sentinel_core::{APP_VERSION, DaemonStatus, SentinelConfig, ipc::unix_now};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+static EXPLICIT_CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_explicit_config_path(path: PathBuf) {
+    let _ = EXPLICIT_CONFIG_PATH.set(path);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -255,10 +261,43 @@ pub fn notify_os(title: &str, body: &str) {
     }
 }
 
+pub fn copy_to_clipboard(text: &str) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        // Prefer wl-copy on Wayland (keeps selection alive after command returns and works without XWayland)
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            if let Ok(mut child) = Command::new("wl-copy")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                if child.wait().map(|s| s.success()).unwrap_or(false) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    let mut cb = arboard::Clipboard::new().context("open system clipboard")?;
+    cb.set_text(text.to_string())
+        .context("copy text to clipboard")?;
+    Ok(())
+}
+
 pub fn run_cli_privileged(args: &[&str]) -> Result<String> {
     let bin = find_cli_binary()
         .context("could not locate throne-sentinel CLI binary for privileged command")?;
-    let out = Command::new(&bin)
+    let mut cmd = Command::new(&bin);
+    if let Some(cfg_path) = EXPLICIT_CONFIG_PATH.get() {
+        cmd.arg("--config").arg(cfg_path);
+    }
+    let out = cmd
         .args(args)
         .output()
         .with_context(|| format!("execute {}", bin.display()))?;

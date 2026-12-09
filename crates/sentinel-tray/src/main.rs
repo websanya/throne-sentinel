@@ -9,8 +9,8 @@ use rand::RngCore;
 use sentinel_api::ThroneClient;
 use sentinel_core::{APP_VERSION, SentinelConfig};
 use state::{
-    AppSnapshot, HealthState, SharedSnapshot, build_diagnostics_text, lock_snapshot, notify_os,
-    refresh_state, run_cli_privileged,
+    AppSnapshot, HealthState, SharedSnapshot, build_diagnostics_text, copy_to_clipboard,
+    lock_snapshot, notify_os, refresh_state, run_cli_privileged, set_explicit_config_path,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -120,6 +120,26 @@ fn menu_fingerprint(snap: &AppSnapshot, dashboard_ready: bool) -> String {
     parts.join("|")
 }
 
+#[cfg(target_os = "macos")]
+const AUTH_LABEL: &str = "Touch ID";
+#[cfg(not(target_os = "macos"))]
+const AUTH_LABEL: &str = "Admin";
+
+#[cfg(target_os = "macos")]
+const DESKTOP_APP_LABEL: &str = "desktop Throne.app";
+#[cfg(not(target_os = "macos"))]
+const DESKTOP_APP_LABEL: &str = "desktop Throne GUI";
+
+fn backend_short_label(backend: &str) -> &'static str {
+    if backend.contains("nftables") {
+        "nftables"
+    } else if backend.contains("wfp") {
+        "WFP"
+    } else {
+        "PF"
+    }
+}
+
 fn build_menu(
     snap: &AppSnapshot,
     dashboard_url: Option<&str>,
@@ -167,12 +187,13 @@ fn build_menu(
                     .as_deref()
                     .map(|i| format!(" · {i}"))
                     .unwrap_or_default();
+                let fw_label = backend_short_label(&ds.backend);
                 format!(
                     "Guard: Fail-Closed Armed ({}{wan})",
                     if ds.native_guard == Some(true) {
-                        "PF + Native"
+                        format!("{fw_label} + Native")
                     } else {
-                        "PF Fallback"
+                        format!("{fw_label} Fallback")
                     }
                 )
             } else {
@@ -188,7 +209,7 @@ fn build_menu(
         if u.update_available {
             let item = MenuItem::new(
                 format!(
-                    "Install Throne Update ({} -> {}) [Touch ID]",
+                    "Install Throne Update ({} -> {}) [{AUTH_LABEL}]",
                     u.current_version, u.latest_version
                 ),
                 true,
@@ -306,7 +327,7 @@ fn build_menu(
     let (throne_upd_label, throne_upd_enabled) = match &snap.throne_update {
         Some(u) if u.update_available => (
             format!(
-                "Install Throne {} -> {} [Touch ID]",
+                "Install Throne {} -> {} [{AUTH_LABEL}]",
                 u.current_version, u.latest_version
             ),
             true,
@@ -315,7 +336,7 @@ fn build_menu(
             format!("Throne is up to date ({})", u.current_version),
             false,
         ),
-        None => ("Install Throne Update [Touch ID]".to_string(), true),
+        None => (format!("Install Throne Update [{AUTH_LABEL}]"), true),
     };
     let inst_throne = MenuItem::new(throne_upd_label, throne_upd_enabled, None);
     actions.insert(inst_throne.id().clone(), ActionKind::InstallThroneUpdate);
@@ -352,15 +373,13 @@ fn build_menu(
 
     let _ = menu.append(&PredefinedMenuItem::separator());
 
-    // Privileged Guard Controls (Touch ID / Admin)
-    let bypass_sub = Submenu::new(
-        if daemon_running {
-            "Temporary DIRECT Bypass (Touch ID)"
-        } else {
-            "Temporary Bypass (install daemon first)"
-        },
-        daemon_running,
-    );
+    // Privileged Guard Controls (Touch ID / Polkit / Admin)
+    let bypass_label = if daemon_running {
+        format!("Temporary DIRECT Bypass ({AUTH_LABEL})")
+    } else {
+        "Temporary Bypass (install daemon first)".to_string()
+    };
+    let bypass_sub = Submenu::new(bypass_label, daemon_running);
     for mins in [2u64, 5, 15] {
         let item = MenuItem::new(
             format!("Allow DIRECT traffic for {mins} min"),
@@ -372,11 +391,19 @@ fn build_menu(
     }
     let _ = menu.append(&bypass_sub);
 
-    let lock = MenuItem::new("Lock & Resume VPN (Touch ID)", daemon_running, None);
+    let lock = MenuItem::new(
+        format!("Lock & Resume VPN ({AUTH_LABEL})"),
+        daemon_running,
+        None,
+    );
     actions.insert(lock.id().clone(), ActionKind::Lock);
     let _ = menu.append(&lock);
 
-    let restart_throne = MenuItem::new("Restart Throne Headless (Touch ID)", daemon_running, None);
+    let restart_throne = MenuItem::new(
+        format!("Restart Throne Headless ({AUTH_LABEL})"),
+        daemon_running,
+        None,
+    );
     actions.insert(restart_throne.id().clone(), ActionKind::RestartThrone);
     let _ = menu.append(&restart_throne);
 
@@ -386,18 +413,22 @@ fn build_menu(
         .map(|t| t.capabilities.headless)
         .unwrap_or(false);
     if is_headless {
-        let to_gui = MenuItem::new("Switch to Throne GUI [Touch ID]", true, None);
+        let to_gui = MenuItem::new(format!("Switch to Throne GUI [{AUTH_LABEL}]"), true, None);
         actions.insert(to_gui.id().clone(), ActionKind::SwitchToGui);
         let _ = menu.append(&to_gui);
     } else {
-        let to_headless = MenuItem::new("Switch to Throne Headless [Touch ID]", true, None);
+        let to_headless = MenuItem::new(
+            format!("Switch to Throne Headless [{AUTH_LABEL}]"),
+            true,
+            None,
+        );
         actions.insert(to_headless.id().clone(), ActionKind::SwitchToHeadless);
         let _ = menu.append(&to_headless);
     }
 
     // Always-enabled DIRECT / emergency escape hatch (works with or without sentineld)
     let unlock_direct = MenuItem::new(
-        "Disable VPN & Guard (Live in DIRECT) [Touch ID]",
+        format!("Disable VPN & Guard (Live in DIRECT) [{AUTH_LABEL}]"),
         true,
         None,
     );
@@ -406,14 +437,18 @@ fn build_menu(
 
     if daemon_running {
         let stop_all = MenuItem::new(
-            "Unload All Daemons (Stop Completely) [Touch ID]",
+            format!("Unload All Daemons (Stop Completely) [{AUTH_LABEL}]"),
             true,
             None,
         );
         actions.insert(stop_all.id().clone(), ActionKind::StopDaemons);
         let _ = menu.append(&stop_all);
     } else {
-        let start_all = MenuItem::new("Start Daemons (Guard + Headless) [Touch ID]", true, None);
+        let start_all = MenuItem::new(
+            format!("Start Daemons (Guard + Headless) [{AUTH_LABEL}]"),
+            true,
+            None,
+        );
         actions.insert(start_all.id().clone(), ActionKind::StartDaemons);
         let _ = menu.append(&start_all);
     }
@@ -436,6 +471,9 @@ fn cached_icon(cache: &HashMap<HealthState, Icon>, state: HealthState) -> Icon {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(ref cfg_path) = args.config {
+        set_explicit_config_path(cfg_path.clone());
+    }
     let cfg = SentinelConfig::load(args.config.as_deref())?;
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -556,11 +594,11 @@ fn main() -> Result<()> {
                     }
                     ActionKind::OpenDashboard => {
                         if let Some(ref url) = dashboard_url {
-                            let _ = open::that(url);
+                            let _ = open::that_detached(url);
                         }
                     }
                     ActionKind::OpenReleaseUrl(url) => {
-                        let _ = open::that(url);
+                        let _ = open::that_detached(url);
                     }
                     other => {
                         let cfg_w = cfg.clone();
@@ -627,10 +665,14 @@ fn main() -> Result<()> {
                                 ActionKind::CopyDiag => {
                                     let snap = lock_snapshot(&shared_w).clone();
                                     let text = build_diagnostics_text(&cfg_w, &snap);
-                                    if let Ok(mut cb) = arboard::Clipboard::new() {
-                                        let _ = cb.set_text(text);
+                                    if copy_to_clipboard(&text).is_ok() {
+                                        notify_os("Throne Sentinel", "Diagnostics copied to clipboard");
+                                    } else {
+                                        notify_os(
+                                            "Throne Sentinel",
+                                            "Clipboard unavailable (use `throne-sentinel diag`)",
+                                        );
                                     }
-                                    notify_os("Throne Sentinel", "Diagnostics copied to clipboard");
                                 }
                                 ActionKind::CheckUpdates => {
                                     refresh_state(&cfg_w, &shared_w, false, true);
@@ -650,7 +692,9 @@ fn main() -> Result<()> {
                                 ActionKind::InstallThroneUpdate => {
                                     notify_os(
                                         "Throne Sentinel",
-                                        "Confirm Touch ID / password to upgrade Throne...",
+                                        &format!(
+                                            "Confirm {AUTH_LABEL} / password to upgrade Throne..."
+                                        ),
                                     );
                                     match run_cli_privileged(&["update-throne", "--yes", "--gui-auth"]) {
                                         Ok(m) => {
@@ -738,10 +782,11 @@ fn main() -> Result<()> {
                                     match run_cli_privileged(&["mode", "gui", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
+                                            let fallback = format!("Switched to {DESKTOP_APP_LABEL}");
                                             notify_os(
                                                 "Throne GUI Active",
                                                 if msg.is_empty() {
-                                                    "Switched to desktop Throne.app"
+                                                    fallback.as_str()
                                                 } else {
                                                     &msg
                                                 },

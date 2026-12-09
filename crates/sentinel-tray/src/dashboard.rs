@@ -1,5 +1,6 @@
 use crate::state::{
-    SharedSnapshot, build_diagnostics_text, lock_snapshot, refresh_state, run_cli_privileged,
+    SharedSnapshot, build_diagnostics_text, copy_to_clipboard, lock_snapshot, refresh_state,
+    run_cli_privileged,
 };
 use sentinel_api::ThroneClient;
 use sentinel_core::SentinelConfig;
@@ -378,7 +379,7 @@ fn handle_action(cfg: &SentinelConfig, shared: &SharedSnapshot, act: ActionBody)
         "copy_diag" => {
             let snap = lock_snapshot(shared).clone();
             let text = build_diagnostics_text(cfg, &snap);
-            match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
+            match copy_to_clipboard(&text) {
                 Ok(_) => (true, "Diagnostics copied to clipboard".to_string()),
                 Err(e) => (false, format!("Clipboard error: {e}")),
             }
@@ -505,7 +506,7 @@ fn handle_action(cfg: &SentinelConfig, shared: &SharedSnapshot, act: ActionBody)
         "update_throne" => {
             crate::state::notify_os(
                 "Throne Sentinel",
-                "Downloading & verifying Throne update (Touch ID required)...",
+                "Downloading & verifying Throne update (admin confirmation required)...",
             );
             match run_cli_privileged(&["update-throne", "--yes", "--gui-auth"]) {
                 Ok(m) => {

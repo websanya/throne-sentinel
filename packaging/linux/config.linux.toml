@@ -1,0 +1,60 @@
+# throne-sentinel Linux configuration
+# System path: /etc/throne-sentinel/config.toml
+# User overlay (unprivileged CLI/tray only, deep-merged over system config):
+#              ~/.config/throne-sentinel/config.toml
+# Note: root throne-sentineld ignores user overlays and loads only the system config.
+
+[throne]
+api_addr = "127.0.0.1:9095"
+# Leave empty to auto-detect ~/.config/Throne/config/api.key (or /home/<sentinel.user>/.config/Throne/config/api.key)
+api_key_file = ""
+# Fallback mixed/HTTP proxy address when Throne's /v1/status inbound port is not reported
+proxy_addr = "127.0.0.1:2080"
+app_path = "/opt/Throne"
+github_repo = "throneproj/Throne"
+# Default Throne profile group for `connect best`, latency tests, and deep tests
+default_group = 1
+# Ordered HTTPS egress probe endpoints (supports Cloudflare trace and JSON {"ip": "..."} responses)
+egress_endpoints = [
+  "https://1.1.1.1/cdn-cgi/trace",
+  "https://1.0.0.1/cdn-cgi/trace",
+  "https://cloudflare.com/cdn-cgi/trace",
+  "https://api.ipify.org?format=json",
+]
+
+[sentinel]
+# Set this to your Linux desktop username so root throne-sentineld can find ~/.config/Throne/config/api.key
+user = ""
+status_file = "/var/run/throne-sentinel.status.json"
+control_socket = "/var/run/throne-sentineld.sock"
+poll_interval_secs = 3
+dashboard_addr = "127.0.0.1:9097"
+self_github_repo = "websanya/throne-sentinel"
+
+[firewall]
+# "auto" dynamically tracks the primary physical WAN interface on Linux (Ethernet, Wi-Fi),
+# ignoring tun*, wg*, docker*, and container bridges. Or pin an explicit name such as "eth0" or "wlan0".
+interface = "auto"
+lan_v4 = [
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "169.254.0.0/16",
+  "224.0.0.0/4",
+  "255.255.255.255/32",
+]
+lan_v6 = ["fe80::/10", "fc00::/7", "ff00::/8"]
+block_dns_leaks = true
+# Extra static CIDRs allowed outside the VPN tunnel (e.g. corporate gateway or SSH jump host)
+allow_cidrs = []
+max_bypass_minutes = 30
+
+[firewall.coexistence]
+# Optional split-tunnel / corporate VPN coexistence rules inserted inside table inet throne_sentinel.
+# 1) Static tunnel/bridge interface names (e.g. ["wg0", "tailscale0"])
+allow_interfaces = []
+# 2) Optional root-owned (0600 root:root) file with one nftables output-chain statement per line
+extra_rules_file = ""
+# 3) Optional root-owned executable (0700 root:root) printing nftables statements to stdout.
+#    Validated via `nft -c -f -` before loading; invalid rules fall back to core fail-closed protection.
+dynamic_rules_command = ""

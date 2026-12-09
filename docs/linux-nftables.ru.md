@@ -69,13 +69,21 @@ sudo ./throne-sentinel install --with-headless
 
 Команда `install` копирует бинарники в `/usr/local/lib/throne-sentinel/bin/`, ставит `/etc/systemd/system/throne-sentineld.service` и политику Polkit `/usr/share/polkit-1/actions/io.github.websanya.throne-sentinel.policy`, запускает демон и выполняет `verify`.
 
-## Изоляция сервисов и Polkit
+## Изоляция сервисов, Linux GUI и Polkit
 
-`throne-sentineld.service` запускается `Before=network-pre.target` с флагами `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes` и `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE`.
+`throne-sentineld.service` запускается `Before=network-pre.target` с флагами `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `LogsDirectory=throne-sentinel` и `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE`.
 
 При установке с `--with-headless` юнит `throne-headless.service` запускает `Throne --headless` от пользователя `sentinel.user` с `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW`. Так права на каталог `~/.config/Throne` не ломаются при переключении `throne-sentinel mode gui` и `throne-sentinel mode headless`.
 
 Кнопки в трее (`bypass`, `direct`, `lock`, `mode`, `stop`, `start`) запрашивают права через `/usr/bin/pkexec` по установленной политике Polkit. На серверах без Polkit те же команды выполняются через `sudo`.
+
+Ограничения на Linux-десктопах и в сети, о которых стоит знать заранее:
+
+- В чистом GNOME значки AppIndicator скрыты, пока не включено расширение `gnome-shell-extension-appindicator`. В KDE Plasma, XFCE, Cinnamon и MATE иконка трея работает сразу при наличии `libayatana-appindicator3-1` (стоит в `Recommends` у `.deb`).
+- В минимальных оконных менеджерах (Sway, i3, Hyprland) для кнопок с `--gui-auth` в трее нужен запущенный Polkit-агент; без него `pkexec` вернет ошибку отсутствия агента, а привилегированные команды нужно запускать через `sudo` в терминале.
+- В чистых сессиях Wayland без XWayland для кнопки копирования диагностики в буфер установите `wl-clipboard` (`wl-copy`).
+- Netfilter прогоняет все базовые цепочки хука `output` независимо от `accept` в чужой таблице, поэтому Throne должен работать в TUN-режиме (трафик через `tun*`/`throne*`/`singbox*` и исходящие сокеты прокси с `SO_MARK != 0`). В режиме одного системного прокси без TUN понадобятся `allow_cidrs`, `coexistence` или `bypass`.
+- Если системный `nftables.service` выполняет `flush ruleset` уже после старта `throne-sentineld.service` при загрузке, демон восстанавливает `table inet throne_sentinel` на следующем тике сверки (`poll_interval_secs`, по умолчанию 3 секунды).
 
 ## Диагностика, аварийный сброс и удаление
 

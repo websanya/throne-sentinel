@@ -434,7 +434,11 @@ impl LinuxNftBackend {
 
     fn table_is_loaded() -> bool {
         Self::run_nft(&["list", "table", NFT_TABLE_FAMILY, NFT_TABLE_NAME], None)
-            .map(|out| out.contains("chain output") && out.contains("policy drop"))
+            .map(|out| {
+                out.contains("chain output")
+                    && out.contains("policy drop")
+                    && out.contains("sentinel-loopback")
+            })
             .unwrap_or(false)
     }
 

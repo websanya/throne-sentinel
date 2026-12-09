@@ -152,8 +152,8 @@ fn pick_matching_asset(assets: &[GhAsset], proxy_addr: Option<&str>) -> Option<R
     let preferred_patterns: Vec<String> = match (os, arch) {
         ("macos", "arm64") => vec!["macos-arm64.zip".into(), "darwin-arm64".into()],
         ("macos", "amd64") => vec!["macos-amd64.zip".into(), "darwin-amd64".into()],
-        ("linux", "arm64") => vec!["linux-arm64.zip".into(), "linux-arm64.tar.gz".into()],
-        ("linux", "amd64") => vec!["linux-amd64.zip".into(), "linux-amd64.tar.gz".into()],
+        ("linux", "arm64") => vec!["linux-arm64.zip".into()],
+        ("linux", "amd64") => vec!["linux-amd64.zip".into()],
         ("windows", "arm64") => vec!["windows-arm64.zip".into()],
         ("windows", "amd64") => vec!["windows64.zip".into(), "windows-amd64.zip".into()],
         _ => vec![],

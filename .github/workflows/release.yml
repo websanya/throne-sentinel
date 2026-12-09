@@ -148,7 +148,8 @@ jobs:
           mkdir -p "$STAGE/packaging/linux"
           cp "${BIN_DIR}/throne-sentinel" "${BIN_DIR}/throne-sentineld" "${BIN_DIR}/throne-sentinel-tray" "$STAGE/"
           chmod 755 "$STAGE/throne-sentinel" "$STAGE/throne-sentineld" "$STAGE/throne-sentinel-tray"
-          cp config.example.toml LICENSE README.md "$STAGE/"
+          cp packaging/linux/config.linux.toml "$STAGE/config.toml.example"
+          cp LICENSE README.md "$STAGE/"
           cp packaging/linux/* "$STAGE/packaging/linux/"
 
           "$STAGE/throne-sentinel" --version
