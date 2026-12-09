@@ -102,13 +102,15 @@ pub fn derive_session_keys(
     server_hello: &[u8; 16],
     client_hello: &[u8; 16],
 ) -> ([u8; 32], [u8; 32]) {
-    let mut mac_c2s = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts 32-byte key");
+    let mut mac_c2s =
+        <HmacSha256 as KeyInit>::new_from_slice(key).expect("HMAC accepts 32-byte key");
     mac_c2s.update(b"throne-api/1 c2s");
     mac_c2s.update(server_hello);
     mac_c2s.update(client_hello);
     let c2s_res = mac_c2s.finalize().into_bytes();
 
-    let mut mac_s2c = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts 32-byte key");
+    let mut mac_s2c =
+        <HmacSha256 as KeyInit>::new_from_slice(key).expect("HMAC accepts 32-byte key");
     mac_s2c.update(b"throne-api/1 s2c");
     mac_s2c.update(server_hello);
     mac_s2c.update(client_hello);
@@ -184,11 +186,11 @@ impl WireConn {
         }
         let len_be = (sealed_len as u32).to_be_bytes();
         let nonce_bytes = make_nonce(self.tx_counter);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let sealed = self
             .tx_cipher
             .encrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: plaintext,
                     aad: &len_be,
@@ -221,11 +223,11 @@ impl WireConn {
             .context("read Throne response frame body")?;
 
         let nonce_bytes = make_nonce(self.rx_counter);
-        let nonce = Nonce::from_slice(&nonce_bytes);
+        let nonce = Nonce::from(nonce_bytes);
         let plaintext = self
             .rx_cipher
             .decrypt(
-                nonce,
+                &nonce,
                 Payload {
                     msg: &sealed,
                     aad: &len_be,
@@ -270,15 +272,13 @@ mod tests {
         let msg = br#"{"method":"GET","path":"/v1/status"}"#;
         let len_be = ((msg.len() + 16) as u32).to_be_bytes();
         let nonce_bytes = make_nonce(0);
+        let nonce = Nonce::from(nonce_bytes);
         let sealed = cipher
-            .encrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload { msg, aad: &len_be },
-            )
+            .encrypt(&nonce, Payload { msg, aad: &len_be })
             .unwrap();
         let opened = cipher
             .decrypt(
-                Nonce::from_slice(&nonce_bytes),
+                &nonce,
                 Payload {
                     msg: &sealed,
                     aad: &len_be,

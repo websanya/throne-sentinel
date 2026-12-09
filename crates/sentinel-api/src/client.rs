@@ -306,9 +306,9 @@ mod tests {
                 if stream.read_exact(&mut sealed).is_err() {
                     continue;
                 }
-                let nonce0 = make_nonce(0);
+                let nonce0 = Nonce::from(make_nonce(0));
                 let Ok(plain) = rx.decrypt(
-                    Nonce::from_slice(&nonce0),
+                    &nonce0,
                     Payload {
                         msg: &sealed,
                         aad: &len_be,
@@ -388,7 +388,7 @@ mod tests {
                 let resp_len_be = ((resp_bytes.len() + 16) as u32).to_be_bytes();
                 let resp_sealed = tx
                     .encrypt(
-                        Nonce::from_slice(&nonce0),
+                        &nonce0,
                         Payload {
                             msg: &resp_bytes,
                             aad: &resp_len_be,

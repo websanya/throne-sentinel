@@ -215,6 +215,11 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
             std::fs::set_permissions(&sentineld_dst, std::fs::Permissions::from_mode(0o755))?;
             std::fs::set_permissions(&cli_dst, std::fs::Permissions::from_mode(0o755))?;
         }
+        let _ = Command::new("/usr/sbin/chown")
+            .arg("root:wheel")
+            .arg(&sentineld_dst)
+            .arg(&cli_dst)
+            .status();
 
         let cfg_path = default_config_path();
         if !cfg_path.exists() {
