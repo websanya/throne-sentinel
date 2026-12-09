@@ -3,7 +3,7 @@ use crate::daemon_ipc::is_root;
 #[cfg(target_os = "macos")]
 use anyhow::Context;
 use anyhow::{Result, bail};
-use sentinel_api::{ThroneClient, probe_egress};
+use sentinel_api::{ThroneClient, effective_proxy_addr, probe_egress_for_config};
 #[cfg(target_os = "macos")]
 use sentinel_core::config::{default_config_path, is_safe_username};
 use sentinel_core::{DaemonStatus, SentinelConfig};
@@ -126,11 +126,12 @@ fn ensure_throne_resumed(
     // Wait up to 15s for state=running, kill_switch=armed (if requested), and proxy egress OK
     let egress_deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < egress_deadline {
-        let throne_ok = ThroneClient::from_config(cfg)
-            .and_then(|c| c.status())
+        let st_opt = ThroneClient::from_config(cfg).and_then(|c| c.status()).ok();
+        let throne_ok = st_opt
+            .as_ref()
             .map(|s| s.state == "running" && (!want_ks || s.kill_switch == "armed"))
             .unwrap_or(false);
-        if throne_ok && probe_egress(Some(&cfg.throne.proxy_addr)).ok {
+        if throne_ok && probe_egress_for_config(cfg, st_opt.as_ref()).ok {
             break;
         }
         thread::sleep(Duration::from_secs(1));
@@ -475,7 +476,8 @@ pub fn run_verify(cfg: &SentinelConfig) -> Result<()> {
     let mut failures = 0usize;
 
     print!("[1/4] Throne API ({}): ", cfg.resolve_api_addr());
-    match ThroneClient::from_config(cfg).and_then(|c| c.status()) {
+    let throne_status = ThroneClient::from_config(cfg).and_then(|c| c.status());
+    match &throne_status {
         Ok(st) => {
             println!(
                 "PASS (v{}, headless={}, state={}, core={}, kill_switch={})",
@@ -492,8 +494,13 @@ pub fn run_verify(cfg: &SentinelConfig) -> Result<()> {
     match DaemonStatus::load(&cfg.sentinel.status_file) {
         Some(ds) => {
             let age = sentinel_core::ipc::unix_now().saturating_sub(ds.at);
+            let wan_part = ds
+                .active_interface
+                .as_deref()
+                .map(|i| format!(", wan={i}"))
+                .unwrap_or_default();
             println!(
-                "PASS (backend={}, fallback={}, native_guard={:?}, coexistence={}, age={}s)",
+                "PASS (backend={}{wan_part}, fallback={}, native_guard={:?}, coexistence={}, age={}s)",
                 ds.backend, ds.fallback_active, ds.native_guard, ds.coexistence_active, age
             );
         }
@@ -506,13 +513,14 @@ pub fn run_verify(cfg: &SentinelConfig) -> Result<()> {
         }
     }
 
-    print!("[3/4] Egress via {}: ", cfg.throne.proxy_addr);
-    let eg = probe_egress(Some(&cfg.throne.proxy_addr));
+    let eff_proxy = effective_proxy_addr(cfg, throne_status.as_ref().ok());
+    print!("[3/4] Egress via {eff_proxy}: ");
+    let eg = probe_egress_for_config(cfg, throne_status.as_ref().ok());
     if eg.ok {
         println!(
             "PASS ({} / {} / {}ms)",
             eg.ip.unwrap_or_default(),
-            eg.loc.unwrap_or_default(),
+            eg.loc.unwrap_or_else(|| "-".into()),
             eg.latency_ms.unwrap_or(0)
         );
     } else if eg.offline {

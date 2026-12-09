@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use sentinel_api::{
     EgressResult, ThroneClient, ThroneProfile, ThroneRoute, ThroneStatus, UpdateCheckResult,
-    check_github_update, probe_egress,
+    check_github_update, effective_proxy_addr, probe_egress_with_endpoints,
 };
 use sentinel_core::{APP_VERSION, DaemonStatus, SentinelConfig, ipc::unix_now};
 use serde::Serialize;
@@ -131,14 +131,19 @@ pub fn refresh_state(
         Err(e) => (Err(e), Vec::new(), Vec::new()),
     };
 
+    let eff_proxy = effective_proxy_addr(cfg, throne_res.as_ref().ok());
+
     let egress_opt = if check_egress_now {
-        Some(probe_egress(Some(&cfg.throne.proxy_addr)))
+        Some(probe_egress_with_endpoints(
+            Some(&eff_proxy),
+            &cfg.throne.egress_endpoints,
+        ))
     } else {
         None
     };
 
     let (throne_upd, sentinel_upd) = if check_updates_now {
-        let proxy = Some(cfg.throne.proxy_addr.as_str());
+        let proxy = Some(eff_proxy.as_str());
         let cur_v = throne_res
             .as_ref()
             .map(|s| s.version.clone())
@@ -269,8 +274,13 @@ pub fn build_diagnostics_text(cfg: &SentinelConfig, snap: &AppSnapshot) -> Strin
         ));
     }
     if let Some(ds) = &snap.daemon {
+        let wan_part = ds
+            .active_interface
+            .as_deref()
+            .map(|i| format!(" | wan={i}"))
+            .unwrap_or_default();
         out.push(format!(
-            "Guard: {} | fallback_pf={} | native_guard={:?} | bypass_rem={:?}s",
+            "Guard: {}{wan_part} | fallback_pf={} | native_guard={:?} | bypass_rem={:?}s",
             ds.backend,
             ds.fallback_active,
             ds.native_guard,

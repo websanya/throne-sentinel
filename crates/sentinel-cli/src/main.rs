@@ -5,7 +5,7 @@ mod updater_cmd;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use daemon_ipc::dispatch_privileged_request;
-use sentinel_api::{ThroneClient, ThroneProfile, probe_egress};
+use sentinel_api::{ThroneClient, ThroneProfile, probe_egress_for_config};
 use sentinel_core::{
     APP_VERSION, ControlRequest, DaemonStatus, SentinelConfig, config::is_safe_username,
     ipc::unix_now,
@@ -50,6 +50,9 @@ enum Commands {
         target: String,
         #[arg(long)]
         restart: bool,
+        /// Profile group for 'connect best' (defaults to throne.default_group from config)
+        #[arg(long)]
+        group: Option<i64>,
     },
     /// Disconnect active VPN profile
     Disconnect,
@@ -65,8 +68,9 @@ enum Commands {
         /// Test kind: latency, ip, speed, or deep
         #[arg(short = 'k', long, default_value = "latency")]
         kind: String,
-        #[arg(long, default_value_t = 1)]
-        group: i64,
+        /// Profile group to test (defaults to throne.default_group from config)
+        #[arg(long)]
+        group: Option<i64>,
         /// Optional specific profile IDs (defaults to entire group)
         ids: Vec<i64>,
     },
@@ -282,8 +286,13 @@ fn format_status_human(
                     None => "locked (fail-closed)".to_string(),
                 }
             };
+            let wan_part = ds
+                .active_interface
+                .as_deref()
+                .map(|i| format!(" | wan={i}"))
+                .unwrap_or_default();
             lines.push(format!(
-                "Guard:       {} | fallback_pf={} | native_guard={:?} | age={}s",
+                "Guard:       {}{wan_part} | fallback_pf={} | native_guard={:?} | age={}s",
                 ds.backend, ds.fallback_active, ds.native_guard, age
             ));
             lines.push(format!("Mode:        {bypass_str}"));
@@ -306,12 +315,18 @@ fn format_status_human(
     }
 
     if egress.ok {
+        let mut meta = Vec::new();
+        if let Some(loc) = egress.loc.as_deref().filter(|s| !s.is_empty()) {
+            meta.push(loc.to_string());
+        }
+        if let Some(colo) = egress.colo.as_deref().filter(|s| !s.is_empty()) {
+            meta.push(colo.to_string());
+        }
+        meta.push(format!("{}ms", egress.latency_ms.unwrap_or(0)));
         lines.push(format!(
-            "Egress:      OK -> {} ({}, {}, {}ms)",
+            "Egress:      OK -> {} ({})",
             egress.ip.unwrap_or_default(),
-            egress.loc.unwrap_or_default(),
-            egress.colo.unwrap_or_default(),
-            egress.latency_ms.unwrap_or(0)
+            meta.join(", ")
         ));
     } else if egress.offline {
         lines.push("Egress:      OFFLINE (no default network route)".to_string());
@@ -333,7 +348,7 @@ fn main() -> Result<()> {
         Commands::Status { json: as_json } => {
             let throne = ThroneClient::from_config(&cfg).and_then(|c| c.status());
             let daemon = DaemonStatus::load(&cfg.sentinel.status_file);
-            let egress = probe_egress(Some(&cfg.throne.proxy_addr));
+            let egress = probe_egress_for_config(&cfg, throne.as_ref().ok());
             if as_json {
                 let out = json!({
                     "sentinel_version": APP_VERSION,
@@ -388,11 +403,19 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Commands::Connect { target, restart } => {
+        Commands::Connect {
+            target,
+            restart,
+            group,
+        } => {
             let client = ThroneClient::from_config(&cfg)?;
+            let eff_group = group.unwrap_or(cfg.throne.default_group);
+            if eff_group <= 0 {
+                bail!("--group must be >= 1");
+            }
             let st = match target.trim().to_lowercase().as_str() {
                 "last" => client.connect_last(restart)?,
-                "best" => client.connect_best(Some(1), 60)?,
+                "best" => client.connect_best(Some(eff_group), 60)?,
                 _ => {
                     let profiles = client.profiles()?;
                     let id = resolve_profile_id(&profiles, &target)?;
@@ -430,6 +453,10 @@ fn main() -> Result<()> {
             );
         }
         Commands::Test { kind, group, ids } => {
+            let group = group.unwrap_or(cfg.throne.default_group);
+            if group <= 0 {
+                bail!("--group must be >= 1");
+            }
             let client = ThroneClient::from_config(&cfg)?;
             let id_slice = if ids.is_empty() {
                 None
@@ -528,17 +555,22 @@ fn main() -> Result<()> {
             }
         }
         Commands::Ip { json: as_json } => {
-            let eg = probe_egress(Some(&cfg.throne.proxy_addr));
+            let throne = ThroneClient::from_config(&cfg)
+                .and_then(|c| c.status())
+                .ok();
+            let eg = probe_egress_for_config(&cfg, throne.as_ref());
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&eg)?);
             } else if eg.ok {
-                println!(
-                    "{} ({}, {}, {}ms)",
-                    eg.ip.unwrap_or_default(),
-                    eg.loc.unwrap_or_default(),
-                    eg.colo.unwrap_or_default(),
-                    eg.latency_ms.unwrap_or(0)
-                );
+                let mut meta = Vec::new();
+                if let Some(loc) = eg.loc.as_deref().filter(|s| !s.is_empty()) {
+                    meta.push(loc.to_string());
+                }
+                if let Some(colo) = eg.colo.as_deref().filter(|s| !s.is_empty()) {
+                    meta.push(colo.to_string());
+                }
+                meta.push(format!("{}ms", eg.latency_ms.unwrap_or(0)));
+                println!("{} ({})", eg.ip.unwrap_or_default(), meta.join(", "));
             } else {
                 bail!(
                     "egress probe failed: {}",
@@ -556,7 +588,7 @@ fn main() -> Result<()> {
         Commands::Diag { copy } => {
             let throne = ThroneClient::from_config(&cfg).and_then(|c| c.status());
             let daemon = DaemonStatus::load(&cfg.sentinel.status_file);
-            let egress = probe_egress(Some(&cfg.throne.proxy_addr));
+            let egress = probe_egress_for_config(&cfg, throne.as_ref().ok());
             let mut report = format_status_human(&cfg, throne, daemon, egress);
 
             if let Ok(client) = ThroneClient::from_config(&cfg) {

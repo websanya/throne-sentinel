@@ -5,7 +5,10 @@ pub mod updater;
 pub mod wire;
 
 pub use client::ThroneClient;
-pub use egress::{EgressResult, probe_egress};
+pub use egress::{
+    EgressResult, effective_proxy_addr, probe_egress, probe_egress_for_config,
+    probe_egress_with_endpoints,
+};
 pub use types::{
     LiveStats, LogLine, LogsResponse, ProfilesResponse, RoutesResponse, TestJob, ThroneProfile,
     ThroneRoute, ThroneStatus,

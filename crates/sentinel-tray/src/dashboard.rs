@@ -317,7 +317,9 @@ fn handle_action(cfg: &SentinelConfig, shared: &SharedSnapshot, act: ActionBody)
             }
             Err(e) => (false, format!("Reconnect failed: {e}")),
         },
-        "best" => match ThroneClient::from_config(cfg).and_then(|c| c.connect_best(Some(1), 60)) {
+        "best" => match ThroneClient::from_config(cfg)
+            .and_then(|c| c.connect_best(Some(cfg.throne.default_group), 60))
+        {
             Ok(st) => {
                 refresh_state(cfg, shared, true, false);
                 let name = st
@@ -335,7 +337,9 @@ fn handle_action(cfg: &SentinelConfig, shared: &SharedSnapshot, act: ActionBody)
             }
             Err(e) => (false, format!("Disconnect failed: {e}")),
         },
-        "test_latencies" => match ThroneClient::from_config(cfg).and_then(|c| c.test_latency(1)) {
+        "test_latencies" => match ThroneClient::from_config(cfg)
+            .and_then(|c| c.test_latency(cfg.throne.default_group))
+        {
             Ok(_) => {
                 refresh_state(cfg, shared, false, false);
                 (true, "Latency test completed".to_string())
@@ -344,13 +348,14 @@ fn handle_action(cfg: &SentinelConfig, shared: &SharedSnapshot, act: ActionBody)
         },
         "deep_test" => match ThroneClient::from_config(cfg) {
             Ok(c) => {
-                let _ = c.test_kind("latency", Some(1), None, 60);
-                let _ = c.test_kind("ip", Some(1), None, 90);
+                let grp = cfg.throne.default_group;
+                let _ = c.test_kind("latency", Some(grp), None, 60);
+                let _ = c.test_kind("ip", Some(grp), None, 90);
                 let reachable: Vec<i64> = c
                     .profiles()
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|p| p.group == 1 && p.latency_ms > 0)
+                    .filter(|p| p.group == grp && p.latency_ms > 0)
                     .map(|p| p.id)
                     .collect();
                 let res = if reachable.is_empty() {

@@ -11,6 +11,13 @@ pub struct SentinelConfig {
     pub firewall: FirewallConfig,
 }
 
+pub const DEFAULT_EGRESS_ENDPOINTS: &[&str] = &[
+    "https://1.1.1.1/cdn-cgi/trace",
+    "https://1.0.0.1/cdn-cgi/trace",
+    "https://cloudflare.com/cdn-cgi/trace",
+    "https://api.ipify.org?format=json",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThroneConfig {
@@ -19,6 +26,8 @@ pub struct ThroneConfig {
     pub proxy_addr: String,
     pub app_path: String,
     pub github_repo: String,
+    pub default_group: i64,
+    pub egress_endpoints: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +83,11 @@ impl Default for ThroneConfig {
             proxy_addr: "127.0.0.1:2080".to_string(),
             app_path: default_throne_app_path(),
             github_repo: "throneproj/Throne".to_string(),
+            default_group: 1,
+            egress_endpoints: DEFAULT_EGRESS_ENDPOINTS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
         }
     }
 }
@@ -174,7 +188,7 @@ fn default_control_socket() -> String {
 fn default_wan_interface() -> String {
     #[cfg(target_os = "macos")]
     {
-        "en0".to_string()
+        "auto".to_string()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -182,35 +196,113 @@ fn default_wan_interface() -> String {
     }
 }
 
-impl SentinelConfig {
-    pub fn load(explicit_path: Option<&Path>) -> Result<Self> {
-        let candidates: Vec<PathBuf> = if let Some(p) = explicit_path {
-            vec![p.to_path_buf()]
-        } else {
-            let mut list = vec![default_config_path()];
-            if let Some(u) = user_config_path() {
-                list.push(u);
+fn is_running_as_root() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` is an infallible POSIX getter with no pointer arguments.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn merge_toml_value(base: &mut toml::Value, overlay: toml::Value) {
+    match (base, overlay) {
+        (toml::Value::Table(base_map), toml::Value::Table(overlay_map)) => {
+            for (k, v) in overlay_map {
+                match base_map.get_mut(&k) {
+                    Some(existing) => merge_toml_value(existing, v),
+                    None => {
+                        base_map.insert(k, v);
+                    }
+                }
             }
-            list
+        }
+        (slot, overlay_val) => {
+            *slot = overlay_val;
+        }
+    }
+}
+
+fn read_toml_value(path: &Path) -> Result<toml::Value> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
+    toml::from_str::<toml::Value>(&raw)
+        .with_context(|| format!("parse TOML config {}", path.display()))
+}
+
+impl SentinelConfig {
+    fn finalize_parsed(mut cfg: Self) -> Result<Self> {
+        if cfg.sentinel.user.trim().is_empty() {
+            cfg.sentinel.user = SentinelSection::default().user;
+        }
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Loads system config as base and optionally deep-merges a user overlay on top.
+    /// Untouched keys from `system_path` are preserved when `user_path` overrides a subset.
+    pub fn load_layered(system_path: &Path, user_path: Option<&Path>) -> Result<Self> {
+        let mut merged: Option<toml::Value> = if system_path.exists() {
+            Some(read_toml_value(system_path)?)
+        } else {
+            None
         };
 
-        for path in candidates {
-            if path.exists() {
-                let raw = std::fs::read_to_string(&path)
-                    .with_context(|| format!("read config {}", path.display()))?;
-                let mut cfg: Self = toml::from_str(&raw)
-                    .with_context(|| format!("parse TOML config {}", path.display()))?;
-                if cfg.sentinel.user.trim().is_empty() {
-                    cfg.sentinel.user = SentinelSection::default().user;
+        if let Some(up) = user_path {
+            if up != system_path && up.exists() {
+                let overlay = read_toml_value(up)?;
+                match &mut merged {
+                    Some(base) => merge_toml_value(base, overlay),
+                    None => merged = Some(overlay),
                 }
-                cfg.validate()?;
-                return Ok(cfg);
             }
         }
 
-        let cfg = Self::default();
-        cfg.validate()?;
-        Ok(cfg)
+        let cfg = match merged {
+            Some(val) => val
+                .try_into::<Self>()
+                .context("deserialize merged sentinel config")?,
+            None => Self::default(),
+        };
+        Self::finalize_parsed(cfg)
+    }
+
+    /// Privileged daemon loader: reads strictly `explicit_path` (if provided) or the system
+    /// config path, and NEVER merges unprivileged user overlays from `$HOME`.
+    pub fn load_for_daemon(explicit_path: Option<&Path>) -> Result<Self> {
+        if let Some(p) = explicit_path {
+            let val = read_toml_value(p)?;
+            let cfg = val
+                .try_into::<Self>()
+                .with_context(|| format!("deserialize config {}", p.display()))?;
+            return Self::finalize_parsed(cfg);
+        }
+        Self::load_layered(&default_config_path(), None)
+    }
+
+    /// Standard loader for CLI and tray.
+    /// - Explicit `--config` reads only that file.
+    /// - Unprivileged runs deep-merge `~/.config/throne-sentinel/config.toml` over the system config.
+    /// - Root runs never load unprivileged user overlays (defense-in-depth).
+    pub fn load(explicit_path: Option<&Path>) -> Result<Self> {
+        if let Some(p) = explicit_path {
+            let val = read_toml_value(p)?;
+            let cfg = val
+                .try_into::<Self>()
+                .with_context(|| format!("deserialize config {}", p.display()))?;
+            return Self::finalize_parsed(cfg);
+        }
+
+        let overlay = if is_running_as_root() {
+            None
+        } else {
+            user_config_path()
+        };
+        Self::load_layered(&default_config_path(), overlay.as_deref())
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -219,6 +311,23 @@ impl SentinelConfig {
         }
         if self.sentinel.poll_interval_secs == 0 || self.sentinel.poll_interval_secs > 60 {
             bail!("sentinel.poll_interval_secs must be between 1 and 60");
+        }
+        if self.throne.default_group <= 0 {
+            bail!(
+                "throne.default_group must be >= 1 (got {})",
+                self.throne.default_group
+            );
+        }
+        if self.throne.egress_endpoints.is_empty() {
+            bail!("throne.egress_endpoints must contain at least one HTTPS URL");
+        }
+        for url in &self.throne.egress_endpoints {
+            if !url.starts_with("https://")
+                || url.len() > 512
+                || url.chars().any(char::is_whitespace)
+            {
+                bail!("invalid HTTPS URL in throne.egress_endpoints: {url}");
+            }
         }
         if !is_safe_iface_name(&self.firewall.interface) {
             bail!("invalid firewall.interface: {}", self.firewall.interface);
@@ -380,5 +489,78 @@ mod tests {
         assert!(validate_cidr("10.0.0.0/33", false).is_err());
         assert!(validate_cidr("10.0.0.0/8", false).is_ok());
         assert!(validate_cidr("fe80::/10", true).is_ok());
+    }
+
+    #[test]
+    fn layered_config_deep_merges_user_overlay_without_clobbering_system_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let sys_path = dir.path().join("system.toml");
+        let user_path = dir.path().join("user.toml");
+
+        std::fs::write(
+            &sys_path,
+            r#"
+[throne]
+api_addr = "127.0.0.1:9195"
+default_group = 1
+
+[firewall]
+interface = "en5"
+allow_cidrs = ["198.51.100.0/24"]
+"#,
+        )
+        .unwrap();
+
+        std::fs::write(
+            &user_path,
+            r#"
+[throne]
+default_group = 3
+
+[sentinel]
+dashboard_addr = "127.0.0.1:19097"
+"#,
+        )
+        .unwrap();
+
+        let merged = SentinelConfig::load_layered(&sys_path, Some(&user_path)).unwrap();
+        // System values untouched by overlay remain intact
+        assert_eq!(merged.throne.api_addr, "127.0.0.1:9195");
+        assert_eq!(merged.firewall.interface, "en5");
+        assert_eq!(merged.firewall.allow_cidrs, vec!["198.51.100.0/24"]);
+        // User overlay values override targeted keys
+        assert_eq!(merged.throne.default_group, 3);
+        assert_eq!(merged.sentinel.dashboard_addr, "127.0.0.1:19097");
+
+        // Privileged daemon loader ignores user overlay completely
+        let daemon_cfg = SentinelConfig::load_for_daemon(Some(&sys_path)).unwrap();
+        assert_eq!(daemon_cfg.throne.default_group, 1);
+        assert_eq!(daemon_cfg.sentinel.dashboard_addr, "127.0.0.1:9097");
+
+        // Explicit missing path fails closed instead of silently falling back to defaults
+        let missing = dir.path().join("nonexistent.toml");
+        assert!(SentinelConfig::load_for_daemon(Some(&missing)).is_err());
+        assert!(SentinelConfig::load(Some(&missing)).is_err());
+    }
+
+    #[test]
+    fn validates_auto_interface_default_group_and_egress_endpoints() {
+        let mut cfg = SentinelConfig::default();
+        cfg.firewall.interface = "auto".into();
+        assert!(cfg.validate().is_ok());
+
+        cfg.throne.default_group = 0;
+        assert!(cfg.validate().is_err());
+        cfg.throne.default_group = 2;
+        assert!(cfg.validate().is_ok());
+
+        cfg.throne.egress_endpoints.clear();
+        assert!(cfg.validate().is_err());
+
+        cfg.throne.egress_endpoints = vec!["http://1.1.1.1/cdn-cgi/trace".into()];
+        assert!(cfg.validate().is_err());
+
+        cfg.throne.egress_endpoints = vec!["https://api.ipify.org?format=json".into()];
+        assert!(cfg.validate().is_ok());
     }
 }

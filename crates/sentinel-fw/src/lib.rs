@@ -11,6 +11,7 @@ pub struct GuardSnapshot {
     pub native_guard: Option<bool>,
     pub coexistence_active: bool,
     pub coexistence_rules: usize,
+    pub active_interface: Option<String>,
 }
 
 pub trait FirewallBackend: Send + Sync {
