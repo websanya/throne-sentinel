@@ -323,6 +323,54 @@ fn is_zip_symlink(unix_mode: Option<u32>) -> bool {
     unix_mode.is_some_and(|m| (m & 0o170000) == 0o120000)
 }
 
+#[cfg(any(windows, test))]
+fn safe_windows_zip_component(name: &str) -> bool {
+    if name.is_empty()
+        || name.ends_with([' ', '.'])
+        || name
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return false;
+    }
+    !stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+}
+
+fn safe_zip_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Component;
+        path.components().all(|part| {
+            matches!(part, Component::Normal(name) if name.to_str().is_some_and(safe_windows_zip_component))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 /// Inspect a zip archive before extraction: rejects path traversal, symlinks, excessive entry counts, and zip bombs.
 pub fn inspect_zip_safe(zip_path: &Path) -> Result<()> {
     inspect_zip_safe_with_limits(zip_path, MAX_ZIP_ENTRIES, MAX_ZIP_TOTAL_BYTES)
@@ -349,7 +397,7 @@ pub fn inspect_zip_safe_with_limits(
             .name()
             .map(|n| n.into_owned())
             .unwrap_or_else(|_| format!("entry#{i}"));
-        if entry.enclosed_name().is_none() {
+        if !entry.enclosed_name().as_deref().is_some_and(safe_zip_path) {
             bail!("unsafe path in zip archive: {entry_name}");
         }
         if entry.is_symlink() || is_zip_symlink(entry.unix_mode()) {
@@ -394,6 +442,9 @@ pub fn extract_zip_safe_with_limits(
         let Some(rel) = entry.enclosed_name() else {
             bail!("unsafe path in zip archive: {entry_name}");
         };
+        if !safe_zip_path(&rel) {
+            bail!("unsafe path in zip archive: {entry_name}");
+        }
         if entry.is_symlink() || is_zip_symlink(entry.unix_mode()) {
             bail!("refusing symlink entry in zip archive: {entry_name}");
         }
@@ -441,6 +492,24 @@ mod tests {
     use std::net::TcpListener;
     use std::thread;
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn windows_zip_entries_reject_device_names_and_streams() {
+        for name in [
+            "NUL.txt",
+            "aux ",
+            "com¹.log",
+            "LPT9",
+            "file.exe:stream",
+            "dir.",
+            "..",
+        ] {
+            assert!(!safe_windows_zip_component(name), "{name}");
+        }
+        for name in ["Throne.exe", "config", "COM10", "Throne Core"] {
+            assert!(safe_windows_zip_component(name), "{name}");
+        }
+    }
 
     fn sha256_hex(data: &[u8]) -> String {
         let mut h = Sha256::new();

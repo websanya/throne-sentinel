@@ -74,7 +74,44 @@ pub fn has_default_route() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        true
+        use std::{ptr::null_mut, slice};
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            FreeMibTable, GetIfTable2, GetIpForwardTable2, IF_TYPE_SOFTWARE_LOOPBACK,
+        };
+        use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+        use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC};
+        let mut routes = null_mut();
+        let mut interfaces = null_mut();
+        // SAFETY: IP Helper supplies valid tables on success; each is freed exactly once.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            if GetIpForwardTable2(AF_UNSPEC, &mut routes) != 0 {
+                return false;
+            }
+            if GetIfTable2(&mut interfaces) != 0 {
+                FreeMibTable(routes.cast());
+                return false;
+            }
+            let routes_slice =
+                slice::from_raw_parts((*routes).Table.as_ptr(), (*routes).NumEntries as usize);
+            let interface_slice = slice::from_raw_parts(
+                (*interfaces).Table.as_ptr(),
+                (*interfaces).NumEntries as usize,
+            );
+            let found = routes_slice.iter().any(|route| {
+                let family = route.DestinationPrefix.Prefix.si_family;
+                route.DestinationPrefix.PrefixLength == 0
+                    && (family == AF_INET || family == AF_INET6)
+                    && interface_slice.iter().any(|iface| {
+                        iface.InterfaceIndex == route.InterfaceIndex
+                            && iface.OperStatus == IfOperStatusUp
+                            && iface.Type != IF_TYPE_SOFTWARE_LOOPBACK
+                    })
+            });
+            FreeMibTable(interfaces.cast());
+            FreeMibTable(routes.cast());
+            found
+        }
     }
 }
 

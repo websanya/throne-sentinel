@@ -219,7 +219,42 @@ pub fn detect_installed_services() -> (Option<bool>, Option<bool>) {
         .any(|p| std::path::Path::new(p).exists());
         (Some(daemon), Some(headless))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        use std::ptr::null;
+        use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, GetLastError};
+        use windows_sys::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT,
+            SERVICE_QUERY_STATUS,
+        };
+
+        // SAFETY: Null machine and database select the local SCM; every acquired handle is closed.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            let manager = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
+            if manager.is_null() {
+                return (None, None);
+            }
+            let installed = |name: &str| {
+                let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+                let service = OpenServiceW(manager, name.as_ptr(), SERVICE_QUERY_STATUS);
+                if service.is_null() {
+                    if GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                } else {
+                    CloseServiceHandle(service);
+                    Some(true)
+                }
+            };
+            let result = (installed("ThroneSentinel"), installed("ThroneHeadless"));
+            CloseServiceHandle(manager);
+            result
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         (None, None)
     }
@@ -363,6 +398,7 @@ pub fn refresh_state(
 }
 
 pub fn find_cli_binary() -> Option<PathBuf> {
+    #[cfg(not(windows))]
     let sys_candidates = [
         PathBuf::from("/Library/Application Support/Throne Sentinel/bin/throne-sentinel"),
         PathBuf::from("/opt/homebrew/bin/throne-sentinel"),
@@ -370,6 +406,21 @@ pub fn find_cli_binary() -> Option<PathBuf> {
         PathBuf::from("/usr/bin/throne-sentinel"),
         PathBuf::from("/usr/local/bin/throne-sentinel"),
     ];
+    #[cfg(windows)]
+    let sys_candidates = {
+        let mut paths = vec![PathBuf::from(
+            r"C:\Program Files\Throne Sentinel\bin\throne-sentinel.exe",
+        )];
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            paths.push(local.join(r"Programs\Throne Sentinel\throne-sentinel.exe"));
+            paths.push(local.join(r"Microsoft\WinGet\Links\throne-sentinel.exe"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            paths.push(PathBuf::from(profile).join(r"scoop\shims\throne-sentinel.exe"));
+        }
+        paths
+    };
     if let Some(found) = sys_candidates.into_iter().find(|p| p.is_file()) {
         return Some(found);
     }
@@ -378,15 +429,22 @@ pub fn find_cli_binary() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize)
         && let Some(dir) = exe.parent()
     {
-        let sibling = dir.join("throne-sentinel");
+        let sibling = dir.join(format!("throne-sentinel{}", std::env::consts::EXE_SUFFIX));
         if sibling.is_file() {
             return Some(sibling);
         }
     }
-    std::env::var("HOME")
-        .ok()
-        .map(|h| PathBuf::from(format!("{h}/.local/bin/throne-sentinel")))
-        .filter(|p| p.is_file())
+    #[cfg(not(windows))]
+    {
+        std::env::var("HOME")
+            .ok()
+            .map(|h| PathBuf::from(format!("{h}/.local/bin/throne-sentinel")))
+            .filter(|p| p.is_file())
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
 }
 
 pub fn notify_os(title: &str, body: &str) {
@@ -459,6 +517,11 @@ pub fn run_cli_privileged(args: &[&str]) -> Result<String> {
     let bin = find_cli_binary()
         .context("could not locate throne-sentinel CLI binary for privileged command")?;
     let mut cmd = Command::new(&bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     if let Some(cfg_path) = EXPLICIT_CONFIG_PATH.get() {
         cmd.arg("--config").arg(cfg_path);
     }

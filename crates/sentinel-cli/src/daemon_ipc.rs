@@ -1,5 +1,9 @@
-use anyhow::{Context, Result, bail};
-use sentinel_core::{ControlRequest, ControlResponse, SentinelConfig};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::{Result, bail};
+#[cfg(not(windows))]
+use sentinel_core::ControlResponse;
+use sentinel_core::{ControlRequest, SentinelConfig};
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -22,7 +26,17 @@ pub fn is_root() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::{send_control_request, send_control_request_until};
+
+#[cfg(windows)]
+pub fn is_root() -> bool {
+    sentinel_core::config::is_running_as_root()
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn is_root() -> bool {
     false
 }
@@ -54,9 +68,37 @@ pub fn send_control_request(socket_path: &str, req: &ControlRequest) -> Result<C
     Ok(resp)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn send_control_request(_socket_path: &str, _req: &ControlRequest) -> Result<ControlResponse> {
-    bail!("daemon IPC over Windows Named Pipes is scheduled for v0.3")
+    bail!("daemon IPC is unavailable on this platform")
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn quote_win32_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_owned();
+    }
+
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        let count = if ch == '"' {
+            2 * backslashes + 1
+        } else {
+            backslashes
+        };
+        quoted.extend(std::iter::repeat_n('\\', count));
+        quoted.push(ch);
+        backslashes = 0;
+    }
+    quoted.extend(std::iter::repeat_n('\\', 2 * backslashes));
+    quoted.push('"');
+    quoted
 }
 
 /// Shell-quote a single argument safely for POSIX `/bin/sh`.
@@ -78,6 +120,8 @@ pub fn shell_quote(arg: &str) -> String {
 /// Execute `throne-sentinel <args>` with OS-native privilege escalation.
 /// - On macOS with `gui_auth = true`: invokes native macOS Admin/Touch ID prompt via `osascript`.
 /// - On macOS/Linux with `gui_auth = false`: invokes `sudo` (which also uses Touch ID if `pam_tid` is enabled).
+/// - On Windows: prompts for UAC elevation.
+#[cfg(unix)]
 pub fn invoke_elevated_self(args: &[String], gui_auth: bool) -> Result<String> {
     // Canonicalize the executable path before passing it to an interactive OS privilege prompt
     // nosemgrep: rust.lang.security.current-exe.current-exe
@@ -137,37 +181,38 @@ pub fn invoke_elevated_self(args: &[String], gui_auth: bool) -> Result<String> {
         bail!("polkit privilege prompt cancelled or failed: {stderr}");
     }
 
-    #[cfg(unix)]
-    {
-        for a in args {
-            if a.contains('\0') {
-                bail!("refusing argument containing NUL byte");
-            }
+    for a in args {
+        if a.contains('\0') {
+            bail!("refusing argument containing NUL byte");
         }
-        let sudo_bin = if std::path::Path::new("/usr/bin/sudo").is_file() {
-            "/usr/bin/sudo"
-        } else {
-            "sudo"
-        };
-        let status = Command::new(sudo_bin)
-            .arg(&exe_str)
-            .args(args)
-            .status()
-            .context("run sudo")?;
-        if status.success() {
-            return Ok(String::new());
-        }
-        bail!("sudo command exited with status {status}");
     }
-
-    #[cfg(not(unix))]
-    {
-        let _ = (exe_str, args, gui_auth);
-        bail!("Windows UAC elevation is scheduled for v0.3")
+    let sudo_bin = if std::path::Path::new("/usr/bin/sudo").is_file() {
+        "/usr/bin/sudo"
+    } else {
+        "sudo"
+    };
+    let status = Command::new(sudo_bin)
+        .arg(&exe_str)
+        .args(args)
+        .status()
+        .context("run sudo")?;
+    if status.success() {
+        return Ok(String::new());
     }
+    bail!("sudo command exited with status {status}");
 }
 
-/// Sends a control request to `throne-sentineld`, escalating via Touch ID / sudo if not root.
+#[cfg(windows)]
+pub fn invoke_elevated_self(args: &[String], _gui_auth: bool) -> Result<String> {
+    windows::invoke_elevated_self(args)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn invoke_elevated_self(_args: &[String], _gui_auth: bool) -> Result<String> {
+    bail!("privilege elevation is unavailable on this platform")
+}
+
+/// Sends a control request to `throne-sentineld`, elevating if necessary.
 pub fn dispatch_privileged_request(
     cfg: &SentinelConfig,
     req: &ControlRequest,
@@ -183,4 +228,61 @@ pub fn dispatch_privileged_request(
     }
 
     invoke_elevated_self(self_args, gui_auth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_win32_arg;
+
+    const CASES: &[(&str, &str)] = &[
+        ("abc", "abc"),
+        ("", r#""""#),
+        ("two words", r#""two words""#),
+        ("two\twords", "\"two\twords\""),
+        (r#"one"two"#, r#""one\"two""#),
+        (r#"one\"two"#, r#""one\\\"two""#),
+        (r"C:\Program Files\", r#""C:\Program Files\\""#),
+        (r"C:\short\", r"C:\short\"),
+    ];
+
+    #[test]
+    fn quotes_windows_arguments() {
+        for &(arg, expected) in CASES {
+            assert_eq!(quote_win32_arg(arg), expected, "{arg:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quoted_arguments_round_trip_through_windows() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt, slice};
+        use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
+
+        let params: Vec<_> = CASES.iter().map(|(arg, _)| quote_win32_arg(arg)).collect();
+        let command = format!("sentinel.exe {}", params.join(" "));
+        let wide: Vec<_> = command.encode_utf16().chain([0]).collect();
+        let mut argc = 0;
+        // SAFETY: Command is NUL-terminated, and argc is writable.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let argv = unsafe { CommandLineToArgvW(wide.as_ptr(), &mut argc) };
+        assert!(!argv.is_null());
+        // SAFETY: Windows returns argc pointers to NUL-terminated strings in one allocation.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let actual: Vec<OsString> = unsafe {
+            let values = slice::from_raw_parts(argv, argc as usize);
+            let actual = values[1..]
+                .iter()
+                .map(|&ptr| {
+                    let length = (0..).find(|&n| *ptr.add(n) == 0).unwrap();
+                    OsString::from_wide(slice::from_raw_parts(ptr, length))
+                })
+                .collect();
+            LocalFree(argv.cast());
+            actual
+        };
+        assert_eq!(
+            actual,
+            CASES.iter().map(|(arg, _)| *arg).collect::<Vec<_>>()
+        );
+    }
 }

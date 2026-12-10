@@ -1,6 +1,8 @@
 pub mod config;
 pub mod ipc;
 pub mod version;
+#[cfg(target_os = "windows")]
+pub mod windows_trust;
 
 pub use config::{
     CoexistenceConfig, FirewallConfig, SentinelConfig, SentinelSection, ThroneConfig,

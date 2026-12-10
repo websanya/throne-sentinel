@@ -4,7 +4,7 @@ pub(crate) mod unix_hooks;
 pub mod windows_wfp;
 
 use anyhow::Result;
-use sentinel_core::FirewallConfig;
+use sentinel_core::{FirewallConfig, SentinelConfig};
 
 #[derive(Debug, Clone)]
 pub struct GuardSnapshot {
@@ -20,10 +20,17 @@ pub trait FirewallBackend: Send + Sync {
     fn render_rules(&self, cfg: &FirewallConfig, bypass_active: bool) -> String;
     fn ensure_guard(&mut self, cfg: &FirewallConfig, bypass_active: bool) -> Result<GuardSnapshot>;
     fn flush_all(&mut self) -> Result<()>;
+    fn update_throne_app_path(&mut self, _path: &str) {}
     /// Emergency best-effort flush of Throne's own native guard anchors (e.g. if Throne API is frozen during bypass/unlock).
     fn flush_native_guards(&mut self) -> Result<()> {
         Ok(())
     }
+}
+
+pub fn create_platform_backend_for_config(cfg: &SentinelConfig) -> Box<dyn FirewallBackend> {
+    let mut backend = create_platform_backend();
+    backend.update_throne_app_path(&cfg.throne.app_path);
+    backend
 }
 
 pub fn create_platform_backend() -> Box<dyn FirewallBackend> {
