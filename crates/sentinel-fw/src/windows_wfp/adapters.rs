@@ -1,7 +1,7 @@
 use super::{is_windows_virtual_iface, is_windows_vpn_tun_iface};
 use anyhow::{Context, Result};
 use std::io;
-use std::ptr::{addr_of, null_mut};
+use std::ptr::{NonNull, addr_of, null_mut};
 use std::slice;
 use windows_sys::Win32::{
     NetworkManagement::{
@@ -15,13 +15,13 @@ use windows_sys::Win32::{
     Networking::WinSock::AF_UNSPEC,
 };
 
-struct MibTable<T>(*mut T);
+struct MibTable<T>(NonNull<T>);
 
 impl<T> Drop for MibTable<T> {
     fn drop(&mut self) {
         // SAFETY: IP Helper allocated this table on successful query.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        unsafe { FreeMibTable(self.0.cast()) };
+        unsafe { FreeMibTable(self.0.as_ptr().cast()) };
     }
 }
 
@@ -48,13 +48,14 @@ pub(super) fn adapters() -> Result<Vec<Adapter>> {
     if result != 0 {
         return Err(io::Error::from_raw_os_error(result as i32)).context("read interface table");
     }
-    let table = MibTable(table);
+    let table = MibTable(NonNull::new(table).context("GetIfTable2 returned a null table")?);
+    let raw = table.0.as_ptr();
     // SAFETY: IP Helper returns NumEntries contiguous rows from the start of Table.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let rows: &[MIB_IF_ROW2] = unsafe {
+    let rows = unsafe {
         slice::from_raw_parts(
-            addr_of!((*table.0).Table).cast(),
-            (*table.0).NumEntries as usize,
+            addr_of!((*raw).Table).cast::<MIB_IF_ROW2>(),
+            (*raw).NumEntries as usize,
         )
     };
     Ok(rows
@@ -107,14 +108,17 @@ pub(super) fn detect_primary_wan_interface(adapters: &[Adapter]) -> Option<(u64,
     // SAFETY: The result points to a table allocated by IP Helper on success.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let result = unsafe { GetIpForwardTable2(AF_UNSPEC, &mut table) };
-    if result == 0 {
+    if result == 0
+        && let Some(table) = NonNull::new(table)
+    {
         let table = MibTable(table);
+        let raw = table.0.as_ptr();
         // SAFETY: IP Helper returns NumEntries contiguous rows from the start of Table.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let rows: &[MIB_IPFORWARD_ROW2] = unsafe {
+        let rows = unsafe {
             slice::from_raw_parts(
-                addr_of!((*table.0).Table).cast(),
-                (*table.0).NumEntries as usize,
+                addr_of!((*raw).Table).cast::<MIB_IPFORWARD_ROW2>(),
+                (*raw).NumEntries as usize,
             )
         };
         let best = rows

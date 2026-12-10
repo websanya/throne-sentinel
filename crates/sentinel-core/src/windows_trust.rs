@@ -108,6 +108,12 @@ fn inspect(path: &Path, ancestors_only: bool, guard: &mut TrustGuard) -> Result<
         return Err(std::io::Error::from_raw_os_error(result as i32))
             .with_context(|| format!("read permissions for {}", path.display()));
     }
+    if descriptor.is_null() {
+        bail!(
+            "GetSecurityInfo returned a null descriptor for {}",
+            path.display()
+        );
+    }
     let _descriptor = Local(descriptor);
     let mut system = [0usize; 16];
     let mut admins = [0usize; 16];
@@ -148,6 +154,9 @@ fn inspect(path: &Path, ancestors_only: bool, guard: &mut TrustGuard) -> Result<
     if unsafe { ConvertStringSidToSidW(ti.as_ptr(), &mut trusted_installer) } == 0 {
         return Err(std::io::Error::last_os_error()).context("create TrustedInstaller SID");
     }
+    if trusted_installer.is_null() {
+        bail!("ConvertStringSidToSidW returned null TrustedInstaller SID");
+    }
     let _trusted_installer = Local(trusted_installer);
     let mut trusted = |sid| {
         // SAFETY: Each SID is supplied by the security descriptor or constructed above.
@@ -181,6 +190,9 @@ fn inspect(path: &Path, ancestors_only: bool, guard: &mut TrustGuard) -> Result<
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         if unsafe { GetAce(acl, index, &mut raw) } == 0 {
             return Err(std::io::Error::last_os_error()).context("inspect ACL entry");
+        }
+        if raw.is_null() {
+            bail!("GetAce returned null ACE pointer for {}", path.display());
         }
         // SAFETY: GetAce returned a valid ACE within the descriptor.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage

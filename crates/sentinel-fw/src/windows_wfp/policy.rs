@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use sentinel_core::FirewallConfig;
 use std::collections::BTreeMap;
 use std::os::windows::ffi::OsStrExt;
-use std::ptr::{null_mut, slice_from_raw_parts};
+use std::ptr::{NonNull, null_mut, slice_from_raw_parts};
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
 use windows_sys::core::{GUID, w};
 
@@ -420,11 +420,11 @@ pub(super) fn app_ids(path: &str) -> Result<Vec<(String, Vec<u8>)>> {
         check("get Throne WFP AppID", unsafe {
             FwpmGetAppIdFromFileName0(wide.as_ptr(), &mut blob)
         })?;
-        let blob = FwpMemory(blob);
+        let blob = FwpMemory(NonNull::new(blob).context("WFP returned a null AppID blob")?);
         // SAFETY: WFP allocated both the blob and its data on success.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let id = unsafe {
-            let blob = &*blob.0;
+            let blob = blob.0.as_ref();
             slice_from_raw_parts(blob.data, blob.size as usize)
                 .as_ref()
                 .context("WFP returned an empty AppID")?

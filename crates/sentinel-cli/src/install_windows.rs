@@ -315,6 +315,9 @@ pub(crate) fn protect_tmp(path: &Path) -> Result<()> {
         {
             return Err(std::io::Error::last_os_error()).context("parse staging ACL");
         }
+        if descriptor.is_null() {
+            bail!("staging security descriptor is null");
+        }
         let ok = SetFileSecurityW(
             path.as_ptr(),
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
@@ -1535,6 +1538,9 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
             return Err(std::io::Error::from_raw_os_error(result as i32))
                 .context("read Throne data ACL");
         }
+        if descriptor.is_null() {
+            bail!("Throne data security descriptor is null");
+        }
         if old_acl.is_null() {
             LocalFree(descriptor);
             return Ok(());
@@ -1559,6 +1565,10 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
             LocalFree(descriptor);
             return Err(std::io::Error::from_raw_os_error(result as i32))
                 .context("grant Throne data access");
+        }
+        if new_acl.is_null() {
+            LocalFree(descriptor);
+            bail!("SetEntriesInAclW returned a null Throne data ACL");
         }
         let result = SetSecurityInfo(
             handle.as_raw_handle(),
@@ -1638,6 +1648,9 @@ pub(crate) fn create_file_with_acl(path: &Path, acl: &str) -> Result<std::fs::Fi
         {
             return Err(std::io::Error::last_os_error()).context("parse config ACL");
         }
+        if descriptor.is_null() {
+            bail!("config security descriptor is null");
+        }
         let attributes = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: descriptor,
@@ -1685,6 +1698,9 @@ pub(crate) fn create_directory_with_acl(path: &Path, acl: &str) -> Result<()> {
         ) == 0
         {
             return Err(std::io::Error::last_os_error()).context("parse data directory ACL");
+        }
+        if descriptor.is_null() {
+            bail!("data directory security descriptor is null");
         }
         let attributes = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -1735,6 +1751,9 @@ fn protect_data_dir(path: &Path) -> Result<()> {
         ) == 0
         {
             return Err(std::io::Error::last_os_error()).context("parse data directory ACL");
+        }
+        if descriptor.is_null() {
+            bail!("data directory security descriptor is null");
         }
         let ok = SetFileSecurityW(
             path_w.as_ptr(),

@@ -2,7 +2,7 @@ use super::policy::{LAYERS, NAME, PROVIDER, Policy, SUBLAYER, SUBLAYER_WEIGHT};
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 use std::io;
-use std::ptr::{null, null_mut};
+use std::ptr::{NonNull, null, null_mut};
 use std::slice;
 use windows_sys::Win32::{
     Foundation::{
@@ -44,16 +44,14 @@ fn referenced_guid(ptr: *const GUID) -> Option<u128> {
     unsafe { ptr.as_ref().map(|key| guid_key(*key)) }
 }
 
-pub(super) struct FwpMemory<T>(pub(super) *mut T);
+pub(super) struct FwpMemory<T>(pub(super) NonNull<T>);
 
 impl<T> Drop for FwpMemory<T> {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            let mut raw = self.0.cast();
-            // SAFETY: Each WFP-owned result is freed once through the WFP API.
-            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-            unsafe { FwpmFreeMemory0(&mut raw) };
-        }
+        let mut raw = self.0.as_ptr().cast();
+        // SAFETY: Each WFP-owned result is freed once through the WFP API.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe { FwpmFreeMemory0(&mut raw) };
     }
 }
 
@@ -158,16 +156,19 @@ impl Engine {
                 // point to writable values and the engine and enumeration are live.
                 // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
                 let status = unsafe { next(self.0, handle, BATCH, &mut entries, &mut count) };
-                let entries = FwpMemory(entries);
+                let entries = NonNull::new(entries).map(FwpMemory);
                 check("read WFP enumeration", status)?;
                 if count != 0 {
+                    let entries = entries.context("WFP enumeration returned a null batch")?;
                     // SAFETY: The allocation contains count pointers which are valid until freed.
                     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                    let rows = unsafe { slice::from_raw_parts(entries.0, count as usize) };
+                    let rows = unsafe { slice::from_raw_parts(entries.0.as_ptr(), count as usize) };
                     for &row in rows {
+                        let row =
+                            NonNull::new(row).context("WFP enumeration returned a null row")?;
                         // SAFETY: Each row returned by the enumeration is live during the callback.
                         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                        visit(unsafe { &*row });
+                        visit(unsafe { row.as_ref() });
                     }
                 }
                 if count < BATCH {
@@ -232,6 +233,7 @@ impl Engine {
             return Ok(None);
         }
         check("get sentinel WFP provider", status)?;
+        let ptr = NonNull::new(ptr).context("FwpmProviderGetByKey0 returned a null provider")?;
         Ok(Some(FwpMemory(ptr)))
     }
 
@@ -244,6 +246,7 @@ impl Engine {
             return Ok(None);
         }
         check("get sentinel WFP sublayer", status)?;
+        let ptr = NonNull::new(ptr).context("FwpmSubLayerGetByKey0 returned a null sublayer")?;
         Ok(Some(FwpMemory(ptr)))
     }
 
@@ -255,7 +258,7 @@ impl Engine {
         };
         // SAFETY: Both records are allocated by WFP and owned by the local RAII values.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let (provider, sublayer) = unsafe { (&*provider.0, &*sublayer.0) };
+        let (provider, sublayer) = unsafe { (provider.0.as_ref(), sublayer.0.as_ref()) };
         Ok(provider.flags == FWPM_PROVIDER_FLAG_PERSISTENT
             && display_name(provider.serviceName).eq_ignore_ascii_case(SERVICE_NAME)
             && sublayer.flags == FWPM_SUBLAYER_FLAG_PERSISTENT

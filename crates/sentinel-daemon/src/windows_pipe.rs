@@ -249,6 +249,7 @@ fn parse_descriptor(sddl: &str) -> Result<SecurityDescriptor> {
     {
         return Err(io::Error::last_os_error()).context("parse pipe security descriptor");
     }
+    anyhow::ensure!(!ptr.is_null(), "pipe security descriptor is null");
     Ok(SecurityDescriptor(ptr))
 }
 

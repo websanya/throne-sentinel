@@ -74,28 +74,31 @@ pub fn has_default_route() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::{ptr::null_mut, slice};
+        use std::{ptr, slice};
         use windows_sys::Win32::NetworkManagement::IpHelper::{
-            FreeMibTable, GetIfTable2, GetIpForwardTable2, IF_TYPE_SOFTWARE_LOOPBACK,
+            FreeMibTable, GetIfTable2, GetIpForwardTable2, IF_TYPE_SOFTWARE_LOOPBACK, MIB_IF_ROW2,
+            MIB_IPFORWARD_ROW2,
         };
         use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
         use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC};
-        let mut routes = null_mut();
-        let mut interfaces = null_mut();
+        let mut routes = ptr::null_mut();
+        let mut interfaces = ptr::null_mut();
         // SAFETY: IP Helper supplies valid tables on success; each is freed exactly once.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         unsafe {
-            if GetIpForwardTable2(AF_UNSPEC, &mut routes) != 0 {
+            if GetIpForwardTable2(AF_UNSPEC, &mut routes) != 0 || routes.is_null() {
                 return false;
             }
-            if GetIfTable2(&mut interfaces) != 0 {
+            if GetIfTable2(&mut interfaces) != 0 || interfaces.is_null() {
                 FreeMibTable(routes.cast());
                 return false;
             }
-            let routes_slice =
-                slice::from_raw_parts((*routes).Table.as_ptr(), (*routes).NumEntries as usize);
+            let routes_slice = slice::from_raw_parts(
+                ptr::addr_of!((*routes).Table).cast::<MIB_IPFORWARD_ROW2>(),
+                (*routes).NumEntries as usize,
+            );
             let interface_slice = slice::from_raw_parts(
-                (*interfaces).Table.as_ptr(),
+                ptr::addr_of!((*interfaces).Table).cast::<MIB_IF_ROW2>(),
                 (*interfaces).NumEntries as usize,
             );
             let found = routes_slice.iter().any(|route| {

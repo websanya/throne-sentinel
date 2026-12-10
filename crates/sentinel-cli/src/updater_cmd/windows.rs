@@ -189,6 +189,9 @@ fn copy_portable_data(source: &Path, target: &Path) -> Result<()> {
             return Err(std::io::Error::from_raw_os_error(status as i32))
                 .context("read portable data ACL");
         }
+        if descriptor.is_null() {
+            bail!("portable data security descriptor is null");
+        }
         let status = if acl.is_null() {
             0
         } else {
