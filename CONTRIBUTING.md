@@ -1,6 +1,6 @@
 # Contributing to throne-sentinel
 
-Upcoming platform work includes the Windows backend (`WFP` and Windows Service) for `v0.4.0` and the native `gpui` desktop UI for `v1.0.0`.
+Version `v0.4.0` supports all three platforms (3/3): macOS with PF, `launchd`, and Touch ID, Linux with `nftables`, `systemd`, and Polkit, and Windows with WFP, Windows Services, named pipes, and UAC. The native `gpui` desktop UI is planned for `v1.0.0`. See the [architecture guide](docs/ARCHITECTURE.md).
 
 ## Development setup
 
@@ -10,7 +10,7 @@ Install Rust 1.90 or later with `rustfmt` and `clippy`, plus Node.js for the das
 make check
 ```
 
-`make check` runs formatting, strict Clippy (`--all-targets --all-features -- -D warnings`), the locked workspace test suite, JS syntax and `innerHTML` checks, shell script syntax checks, and secret hygiene scans.
+`make check` runs formatting, strict Clippy (`--all-targets --all-features -- -D warnings`), the locked workspace test suite, JS syntax and `innerHTML` checks, static site and package renderer checks, shell script syntax checks, and secret hygiene scans.
 
 ## Design invariants to keep
 

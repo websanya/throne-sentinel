@@ -20,7 +20,7 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.3.0"
+RELEASE_VERSION = "0.4.0"
 RELEASE_DATE = "2026-12-10"
 DATE_PUBLISHED = "2026-12-09"
 
@@ -33,6 +33,9 @@ TAP_URL = "https://github.com/websanya/homebrew-tap"
 RELEASE_TAG_URL = f"{REPO_URL}/releases/tag/v{RELEASE_VERSION}"
 RELEASE_DOWNLOAD_URL = f"{REPO_URL}/releases/download/v{RELEASE_VERSION}"
 DOWNLOAD_ARM64_URL = f"{RELEASE_DOWNLOAD_URL}/throne-sentinel-v{RELEASE_VERSION}-macos-arm64.zip"
+WINDOWS_GUIDE_URL = f"{REPO_URL}/blob/main/docs/windows-wfp.md"
+WINDOWS_GUIDE_RU_URL = f"{REPO_URL}/blob/main/docs/windows-wfp.ru.md"
+WINDOWS_INSTALL = ".\\throne-sentinel.exe install\n.\\throne-sentinel.exe verify"
 DEB_AMD64 = f"throne-sentinel_{RELEASE_VERSION}_amd64.deb"
 DEB_INSTALL = (
     f"curl -fLO {RELEASE_DOWNLOAD_URL}/{DEB_AMD64} &&\n"
@@ -105,15 +108,15 @@ COPY = {
         "lang": "en",
         "locale": "en_US",
         "locale_alt": "ru_RU",
-        "title": "throne-sentinel for Throne headless on macOS and Linux",
+        "title": "throne-sentinel for Throne headless on macOS, Linux and Windows",
         "description": (
-            "Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). "
-            "Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater."
+            "Fail-closed firewall for Throne headless on macOS, Linux and Windows (PF, nftables and WFP). "
+            "Includes a tray, local Battle-Card, CLI and verified updates."
         ),
         "og_alt": "throne-sentinel macOS fail-closed PF guard and CLI status preview",
         "hero_img_alt": "Privilege separation and macOS Packet Filter anchor stack for throne-sentinel",
         "hero_caption": (
-            "Split-privilege layout on macOS: unprivileged tray and CLI talk to Throne API v1, "
+            "On macOS, the unprivileged tray and CLI talk to Throne API v1 "
             "while root throne-sentineld enforces anchor 001.throne-sentinel-fallback."
         ),
         "skip": "Skip to main content",
@@ -121,14 +124,14 @@ COPY = {
         "nav": [
             ("Components", "#components"),
             ("Install", "#install"),
-            ("Roadmap", "#roadmap"),
+            ("Platforms", "#platforms"),
             ("FAQ", "#faq"),
         ],
-        "eyebrow": f"macOS · Linux · v{RELEASE_VERSION}",
+        "eyebrow": f"v{RELEASE_VERSION} · macOS · Linux · Windows",
         "h1": "Fail-closed guard and controller for Throne headless",
         "lead": (
             "If Throne crashes, traffic can escape the tunnel. throne-sentinel keeps a fallback firewall armed "
-            "through PF on macOS or nftables on Linux and tracks the active WAN interface. "
+            "through PF on macOS, nftables on Linux, and WFP on Windows. "
             "Use the tray or local Battle-Card to check the guard and switch profiles."
         ),
         "pills": [
@@ -142,17 +145,16 @@ COPY = {
         "cta_arch": "Architecture docs",
         "sec_components_title": "Three small binaries, clear privilege boundary",
         "sec_components_intro": (
-            "Daily tunnel controls stay unprivileged. Only the firewall daemon holds root, and every "
-            "bypass, mode switch, or upgrade requires elevation. On the desktop, the CLI uses Touch ID "
-            "or an administrator prompt on macOS and polkit on Linux."
+            "Daily tunnel controls run without administrator privileges. Bypass, mode changes, and updates "
+            "require elevation through Touch ID or an admin prompt on macOS, Polkit on Linux, or UAC on Windows."
         ),
         "components": [
             (
                 "Privileged daemon",
                 "throne-sentineld",
-                "Maintains a PF fallback anchor on macOS and a dedicated nftables table with an output "
-                "drop policy on Linux. Tracks the active physical WAN interface, re-arms after timed bypasses, "
-                "and checks peer credentials on the root-only Unix socket.",
+                "Maintains a PF anchor on macOS, a dedicated nftables table on Linux, and persistent "
+                "and boot-time WFP filters on Windows. Tracks the physical WAN interface and re-arms "
+                "after timed bypasses. Privileged commands use a root-only Unix socket or an administrator-only named pipe.",
             ),
             (
                 "CLI and updater",
@@ -160,19 +162,19 @@ COPY = {
                 "Speaks Throne API v1 directly over encrypted localhost TCP (HMAC-SHA256 + ChaCha20-Poly1305) "
                 "with no thronectl dependency. Runs non-disruptive Anti-TSPU deep tests (latency, exit IP, "
                 "throughput with Fake-Green stall detection), switches cleanly between GUI and headless modes, "
-                "and upgrades Throne with SHA-256 checks, contract verification, and automatic .prev rollback.",
+                "and verifies SHA-256 before upgrades. Platform-specific health checks can trigger rollback.",
             ),
             (
                 "Unprivileged UI",
                 "throne-sentinel-tray",
-                "Runs in the macOS menu bar or Linux system tray and serves the Battle-Card on 127.0.0.1:9097. "
+                "Runs in the macOS menu bar or the Linux or Windows system tray. Serves the Battle-Card on 127.0.0.1:9097. "
                 "Both views use the same action states and labels. The dashboard checks a per-session token, "
                 "Host, and Origin, and enforces a strict CSP.",
             ),
         ],
-        "sec_install_title": "Install on macOS or Linux",
+        "sec_install_title": "Install on macOS, Linux or Windows",
         "sec_install_intro": (
-            "Use Homebrew on macOS or the .deb package on Debian and Ubuntu. Enable the Throne API on "
+            "Use Homebrew on macOS, the .deb package on Debian and Ubuntu, or a ZIP on Windows. Enable the Throne API on "
             "127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path "
             "before starting the service."
         ),
@@ -190,6 +192,13 @@ COPY = {
                 "The example uses amd64. On ARM, use the arm64 package. On a fresh install, start the service after editing the config.",
             ),
             (
+                "windows",
+                "Windows (ZIP)",
+                WINDOWS_INSTALL,
+                "Download the x64 (amd64) or ARM64 ZIP and verify its SHA-256 against SHA256SUMS.txt before extracting. "
+                "Start Throne with its local API enabled, then open PowerShell as administrator in the extracted directory.",
+            ),
+            (
                 "releases",
                 "Standalone (macOS)",
                 f"curl -fLO {DOWNLOAD_ARM64_URL}\n"
@@ -205,11 +214,19 @@ COPY = {
                 "Requires Rust 1.90 or later. Logs go to /var/log/throne-sentinel/ and ~/Library/Logs/ThroneSentinel/.",
             ),
         ],
+        "windows_links": (
+            (f"Release v{RELEASE_VERSION}", RELEASE_TAG_URL),
+            ("Windows setup guide", WINDOWS_GUIDE_URL),
+        ),
+        "windows_status": (
+            "The Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI "
+            "on windows-latest. Validation on physical Windows hardware is pending user testing."
+        ),
         "copy_label": "Copy",
         "sec_cli_title": "Day-to-day commands and escape hatches",
         "sec_cli_intro": (
-            "You can drop to normal direct internet or unload every background service in one command "
-            "whenever a captive portal or local network issue gets in the way."
+            "Run service commands from an administrator PowerShell on Windows. Prefix them with sudo "
+            "on macOS and Linux."
         ),
         "cli_snippet": (
             "throne-sentinel status                 # Throne, active WAN, firewall guard, and egress IP\n"
@@ -217,16 +234,15 @@ COPY = {
             "throne-sentinel test --kind deep       # Non-disruptive Anti-TSPU check (ping + IP + speed)\n"
             "throne-sentinel bypass 5               # Timed 5m DIRECT bypass with auto fail-closed re-arm\n"
             "throne-sentinel mode gui               # Switch back to desktop Throne\n"
-            "sudo throne-sentinel stop              # Stop services and remove fallback rules\n"
-            "sudo throne-sentinel uninstall         # Remove a standalone install"
+            "throne-sentinel stop                   # Stop services and remove fallback rules\n"
+            "throne-sentinel uninstall              # Remove a standalone install"
         ),
         "sec_coex_title": "Corporate VPN coexistence and layered config",
         "sec_coex_intro": (
             "System settings live in /Library/Application Support/Throne Sentinel/config.toml on macOS "
-            "and /etc/throne-sentinel/config.toml on Linux. "
-            "Unprivileged CLI and tray runs deep-merge ~/.config/throne-sentinel/config.toml on top "
-            "for preferences like default_group and egress_endpoints. Root throne-sentineld never reads "
-            "user overlays."
+            "and /etc/throne-sentinel/config.toml on Linux. Windows uses C:\\ProgramData\\Throne Sentinel\\config.toml. "
+            "The CLI and tray can read an overlay from ~/.config/throne-sentinel/config.toml on Unix "
+            "or %APPDATA%\\Throne Sentinel\\config.toml on Windows. The daemon reads the system config."
         ),
         "coex_snippet": (
             "[throne]\n"
@@ -245,16 +261,24 @@ COPY = {
         "coex_note": (
             "The example uses a macOS hook path. Coexistence files and hooks must be regular, root-owned "
             "files with no group or world write bits. Hooks run without a shell, with a 3-second timeout "
-            "and 64 KiB output cap. The daemon checks the rules with pfctl on macOS or nft on Linux."
+            "and 64 KiB output cap. The daemon checks the rules with pfctl on macOS or nft on Linux. "
+            "On Windows, use allow_interfaces and allow_cidrs for coexistence."
         ),
-        "sec_roadmap_title": "Platform status and roadmap to v1.0.0",
+        "sec_platforms_title": "Supported platforms (3/3)",
+        "platform_headers": ("Platform", "Firewall", "Service manager", "Privileged control"),
+        "platform_rows": [
+            ("macOS 13+", "PF", "launchd", "Unix socket, Touch ID or admin prompt"),
+            ("Linux", "nftables", "systemd", "Unix socket, Polkit"),
+            ("Windows 10/11 (x64, ARM64)", "WFP", "Windows Services", "Named pipe, UAC"),
+        ],
+        "sec_roadmap_title": "Roadmap to v1.0.0",
         "roadmap_headers": ("Version", "Platform and scope", "Status"),
         "roadmap_rows": [
             ("v0.1.0", "macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI", "Released"),
             ("v0.2.0", "macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives", "Released"),
-            ("v0.3.0", "Linux: nftables table inet throne_sentinel, systemd, polkit, .deb packages, RPM spec. Updated tray and Battle-Card controls.", "Current"),
-            ("v0.4.0", "Windows: Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet and Scoop packages", "Planned"),
-            ("v1.0.0", "Native gpui desktop window replacing the temporary localhost web UI, signed installers, full 3-OS parity", "Planned"),
+            ("v0.3.0", "Linux with nftables, systemd, Polkit, .deb packages, and an RPM spec", "Released"),
+            (f"v{RELEASE_VERSION}", "Windows with WFP filters, Windows Services, named pipes, UAC, and WinGet and Scoop manifests", "Current"),
+            ("v1.0.0", "Native gpui desktop window and signed installers", "Planned"),
         ],
         "sec_nongoals_title": "Explicit non-goals",
         "nongoals": [
@@ -278,7 +302,9 @@ COPY = {
             ),
             (
                 "How do I disable everything and get normal direct internet back?",
-                "Run sudo throne-sentinel stop to stop services and remove the fallback firewall rules. Run sudo throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation.",
+                "Run throne-sentinel stop to stop services and remove the fallback firewall rules. "
+                "Use throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation. "
+                "Open an administrator PowerShell on Windows or prefix either command with sudo on macOS and Linux.",
             ),
         ],
         "theme_system": "Auto",
@@ -289,20 +315,22 @@ COPY = {
             ("GitHub", REPO_URL),
             ("Architecture", f"{REPO_URL}/blob/main/docs/ARCHITECTURE.md"),
             ("Linux setup", f"{REPO_URL}/blob/main/docs/linux-nftables.md"),
+            ("Windows setup", WINDOWS_GUIDE_URL),
             ("Security", f"{REPO_URL}/blob/main/SECURITY.md"),
             ("llms.txt", "llms.txt"),
             ("Markdown", "index.md"),
             ("OSS Hub", HUB_ORIGIN),
             ("websanya.ru", "https://websanya.ru/"),
         ],
-        "sw_reqs": "macOS 13+ or Linux with nftables and systemd. Throne 1.4.6+ with the local API enabled.",
+        "sw_reqs": "macOS 13+, Linux with nftables and systemd, or Windows 10/11 (x64, ARM64). Throne 1.4.6+ with the local API enabled.",
         "sw_features": [
             "Fail-closed macOS PF fallback guard daemon (com.apple/001.throne-sentinel-fallback)",
             "Linux nftables fallback guard (table inet throne_sentinel), systemd, and polkit",
+            "Windows WFP fallback guard, Windows Services, named pipe IPC, and UAC",
             "Dynamic physical WAN interface tracking (firewall.interface = auto)",
             "Native Rust Throne API v1 client (HMAC-SHA256 + ChaCha20-Poly1305)",
             "Anti-TSPU deep testing with Fake-Green stall detection",
-            "macOS menu bar, Linux system tray, and loopback-only Battle-Card UI (127.0.0.1:9097)",
+            "macOS menu bar, Linux and Windows system tray, and loopback-only Battle-Card UI (127.0.0.1:9097)",
             "Fail-closed SHA-256 updater with Throne compatibility contract check and automatic rollback",
             "Corporate VPN coexistence via root-verified static and dynamic PF hooks",
         ],
@@ -311,30 +339,30 @@ COPY = {
         "lang": "ru",
         "locale": "ru_RU",
         "locale_alt": "en_US",
-        "title": "throne-sentinel для Throne headless на macOS и Linux",
+        "title": "throne-sentinel для Throne headless на macOS, Linux и Windows",
         "description": (
-            "Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). "
-            "В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256."
+            "Резервный файрвол для Throne headless на macOS, Linux и Windows (PF, nftables и WFP). "
+            "В составе трей, локальный Battle-Card, CLI и проверка обновлений."
         ),
-        "og_alt": "throne-sentinel: fail-closed PF-страж для macOS и вывод статуса CLI",
+        "og_alt": "Резервный файрвол PF на macOS и вывод статуса throne-sentinel",
         "hero_img_alt": "Схема разделения привилегий и стека якорей macOS Packet Filter в throne-sentinel",
         "hero_caption": (
-            "Разделение привилегий на macOS: непривилегированные трей и CLI общаются с Throne API v1, "
-            "а root-демон throne-sentineld держит резервный якорь 001.throne-sentinel-fallback."
+            "На macOS трей и CLI обращаются к Throne API v1 без повышения прав. "
+            "Демон throne-sentineld держит резервный якорь 001.throne-sentinel-fallback."
         ),
         "skip": "Перейти к основному содержимому",
         "crumb_hub": "Открытые проекты websanya",
         "nav": [
             ("Компоненты", "#components"),
             ("Установка", "#install"),
-            ("План", "#roadmap"),
+            ("Платформы", "#platforms"),
             ("Вопросы", "#faq"),
         ],
-        "eyebrow": f"macOS · Linux · v{RELEASE_VERSION}",
+        "eyebrow": f"v{RELEASE_VERSION} · macOS · Linux · Windows",
         "h1": "Fail-closed страж и контроллер для Throne headless",
         "lead": (
             "При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила "
-            "в PF на macOS и в nftables на Linux и отслеживает активный WAN-интерфейс. "
+            "в PF на macOS, nftables на Linux и WFP на Windows. "
             "Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card."
         ),
         "pills": [
@@ -348,36 +376,36 @@ COPY = {
         "cta_arch": "Архитектура",
         "sec_components_title": "Три небольших бинарника и четкая граница привилегий",
         "sec_components_intro": (
-            "Повседневное управление туннелем работает без прав администратора. Для bypass, смены режима "
-            "и обновления CLI запрашивает Touch ID или подтверждение администратора на macOS и использует polkit на Linux."
+            "Для повседневного управления туннелем права администратора не нужны. Для обхода защиты, смены "
+            "режима и обновлений CLI повышает права через Touch ID или диалог администратора на macOS, Polkit на Linux или UAC на Windows."
         ),
         "components": [
             (
                 "Привилегированный демон",
                 "throne-sentineld",
-                "Держит резервный якорь PF на macOS и отдельную таблицу nftables с политикой drop "
-                "для исходящего трафика на Linux. Отслеживает активный WAN-интерфейс, возвращает защиту "
-                "после временного bypass и проверяет права клиента при подключении к root-сокету.",
+                "Держит якорь PF на macOS, отдельную таблицу nftables на Linux и постоянные и загрузочные "
+                "фильтры WFP на Windows. Отслеживает физический WAN-интерфейс и восстанавливает защиту "
+                "после временного обхода. Для привилегированных команд использует Unix-сокет или именованный канал Windows.",
             ),
             (
                 "CLI и обновления",
                 "throne-sentinel",
                 "Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) "
                 "без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением "
-                "зависаний Fake-Green), переключает режимы GUI и headless без утечек и обновляет Throne со сверкой SHA-256, "
-                "проверкой контракта и автоматическим откатом .prev.",
+                "зависаний Fake-Green) и переключает режимы GUI и headless. Перед обновлением сверяет SHA-256. "
+                "Если проверка после установки выявит сбой, CLI может откатить обновление.",
             ),
             (
-                "Интерфейс без прав root",
+                "Интерфейс без прав администратора",
                 "throne-sentinel-tray",
-                "Работает в меню-баре macOS или системном трее Linux. Battle-Card открывается на 127.0.0.1:9097 "
+                "Работает в меню-баре macOS и системном трее Linux и Windows. Battle-Card открывается на 127.0.0.1:9097 "
                 "и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет "
                 "сессионный токен, Host и Origin и применяет строгий CSP.",
             ),
         ],
-        "sec_install_title": "Установка на macOS и Linux",
+        "sec_install_title": "Установка на macOS, Linux и Windows",
         "sec_install_intro": (
-            "На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb. Включите локальный API "
+            "На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows скачайте ZIP-архив. Включите локальный API "
             "Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы "
             "укажите sentinel.user и путь к Throne.",
         ),
@@ -395,6 +423,13 @@ COPY = {
                 "В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.",
             ),
             (
+                "windows",
+                "Windows (ZIP)",
+                WINDOWS_INSTALL,
+                "Скачайте ZIP для x64 (amd64) или ARM64 и перед распаковкой сверьте SHA-256 по SHA256SUMS.txt. "
+                "Запустите Throne с включенным локальным API и откройте PowerShell от имени администратора в каталоге с распакованными файлами.",
+            ),
+            (
                 "releases",
                 "Архив (macOS)",
                 f"curl -fLO {DOWNLOAD_ARM64_URL}\n"
@@ -410,11 +445,19 @@ COPY = {
                 "Нужен Rust 1.90 или новее. Логи пишутся в /var/log/throne-sentinel/ и ~/Library/Logs/ThroneSentinel/.",
             ),
         ],
+        "windows_links": (
+            (f"Релиз v{RELEASE_VERSION}", RELEASE_TAG_URL),
+            ("Руководство для Windows", WINDOWS_GUIDE_RU_URL),
+        ),
+        "windows_status": (
+            "Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. "
+            "Тесты Windows запускаются в CI на windows-latest. Результатов проверки на физических ПК с Windows пока нет."
+        ),
         "copy_label": "Копировать",
         "sec_cli_title": "Основные команды и быстрый возврат в прямой интернет",
         "sec_cli_intro": (
-            "При проблемах с captive-порталом или локальной сетью можно одной командой временно открыть "
-            "прямой доступ или полностью выгрузить все фоновые службы."
+            "В Windows выполняйте команды управления службами в PowerShell от имени администратора. "
+            "На macOS и Linux добавьте sudo перед командой."
         ),
         "cli_snippet": (
             "throne-sentinel status                 # Статус Throne, активный WAN, файрвол и внешний IP\n"
@@ -422,16 +465,15 @@ COPY = {
             "throne-sentinel test --kind deep       # Проверка Anti-TSPU без разрыва туннеля (пинг + IP + скорость)\n"
             "throne-sentinel bypass 5               # Пауза стража на 5 минут с автовозвратом в fail-closed\n"
             "throne-sentinel mode gui               # Переключиться на оконный Throne\n"
-            "sudo throne-sentinel stop              # Остановить службы и снять резервные правила\n"
-            "sudo throne-sentinel uninstall         # Удалить автономную установку"
+            "throne-sentinel stop                   # Остановить службы и снять резервные правила\n"
+            "throne-sentinel uninstall              # Удалить автономную установку"
         ),
         "sec_coex_title": "Совместимость с корпоративным VPN и слоевой конфиг",
         "sec_coex_intro": (
             "Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS "
-            "и в /etc/throne-sentinel/config.toml на Linux. "
-            "Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, "
-            "переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон "
-            "throne-sentineld пользовательские оверлеи никогда не читает."
+            "и в /etc/throne-sentinel/config.toml на Linux. В Windows используется C:\\ProgramData\\Throne Sentinel\\config.toml. "
+            "CLI и трей могут переопределять параметры из ~/.config/throne-sentinel/config.toml на Unix "
+            "или %APPDATA%\\Throne Sentinel\\config.toml на Windows. Демон читает системную конфигурацию."
         ),
         "coex_snippet": (
             "[throne]\n"
@@ -450,16 +492,24 @@ COPY = {
         "coex_note": (
             "В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, "
             "быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, "
-            "с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux."
+            "с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux. "
+            "В Windows используйте allow_interfaces и allow_cidrs для совместной работы с другими VPN."
         ),
-        "sec_roadmap_title": "Поддержка платформ и план до v1.0.0",
+        "sec_platforms_title": "Поддерживаемые платформы (3/3)",
+        "platform_headers": ("Платформа", "Файрвол", "Управление службами", "Привилегированные команды"),
+        "platform_rows": [
+            ("macOS 13+", "PF", "launchd", "Unix-сокет, Touch ID или диалог администратора"),
+            ("Linux", "nftables", "systemd", "Unix-сокет, Polkit"),
+            ("Windows 10/11 (x64, ARM64)", "WFP", "Службы Windows", "Именованный канал, UAC"),
+        ],
+        "sec_roadmap_title": "План до v1.0.0",
         "roadmap_headers": ("Версия", "Платформа и состав", "Статус"),
         "roadmap_rows": [
             ("v0.1.0", "macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI", "Выпущена"),
             ("v0.2.0", "macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap", "Выпущена"),
-            ("v0.3.0", "Linux: таблица nftables inet throne_sentinel, systemd, polkit, пакеты .deb, RPM-спецификация. Обновленные действия в трее и Battle-Card.", "Текущая"),
-            ("v0.4.0", "Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop", "В планах"),
-            ("v1.0.0", "Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС", "В планах"),
+            ("v0.3.0", "Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией", "Выпущена"),
+            (f"v{RELEASE_VERSION}", "Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop", "Текущая"),
+            ("v1.0.0", "Нативное окно на gpui и подписанные установщики", "В планах"),
         ],
         "sec_nongoals_title": "Чего проект намеренно не делает",
         "nongoals": [
@@ -483,7 +533,9 @@ COPY = {
             ),
             (
                 "Как отключить все службы и вернуть обычный прямой интернет?",
-                "Выполните sudo throne-sentinel stop, чтобы остановить службы и снять резервные правила файрвола. Команда sudo throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок и оставляет программу установленной.",
+                "Команда throne-sentinel stop останавливает службы и снимает резервные правила файрвола. "
+                "Команда throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок. "
+                "В Windows запустите PowerShell от имени администратора. На macOS и Linux добавьте sudo перед командой.",
             ),
         ],
         "theme_system": "Авто",
@@ -494,20 +546,22 @@ COPY = {
             ("GitHub", REPO_URL),
             ("Архитектура", f"{REPO_URL}/blob/main/docs/ARCHITECTURE.ru.md"),
             ("Настройка Linux", f"{REPO_URL}/blob/main/docs/linux-nftables.ru.md"),
+            ("Настройка Windows", WINDOWS_GUIDE_RU_URL),
             ("Безопасность", f"{REPO_URL}/blob/main/SECURITY.ru.md"),
             ("llms.txt", "../llms.txt"),
             ("Markdown", "index.md"),
             ("Каталог OSS", HUB_RU),
             ("websanya.ru", "https://websanya.ru/"),
         ],
-        "sw_reqs": "macOS 13+ или Linux с nftables и systemd. Throne 1.4.6+ с включенным локальным API.",
+        "sw_reqs": "macOS 13+, Linux с nftables и systemd или Windows 10/11 (x64, ARM64). Throne 1.4.6+ с включенным локальным API.",
         "sw_features": [
             "Fail-closed демон резервной защиты macOS PF (com.apple/001.throne-sentinel-fallback)",
             "Резервная защита Linux через nftables (table inet throne_sentinel), systemd и polkit",
+            "Резервная защита WFP на Windows, службы Windows, IPC через именованный канал и UAC",
             "Автоопределение активного физического WAN-интерфейса (firewall.interface = auto)",
             "Нативный Rust-клиент Throne API v1 (HMAC-SHA256 и ChaCha20-Poly1305)",
             "Глубокая проверка Anti-TSPU с обнаружением зависаний Fake-Green",
-            "Меню-бар macOS, системный трей Linux и локальный Battle-Card (127.0.0.1:9097)",
+            "Меню-бар macOS, системный трей Linux и Windows, локальный Battle-Card (127.0.0.1:9097)",
             "Fail-closed апдейтер с проверкой SHA-256, контракта Throne и автоматическим откатом",
             "Совместимость с корпоративными VPN через root-проверяемые статические и динамические хуки PF",
         ],
@@ -609,13 +663,14 @@ def build_json_ld(lang: str) -> str:
                 "url": page_url,
                 "codeRepository": REPO_URL,
                 "programmingLanguage": "Rust",
-                "operatingSystem": "macOS, Linux",
+                "operatingSystem": "macOS 13+, Linux (nftables + systemd), Windows 10/11 (x64, ARM64)",
                 "applicationCategory": "SecurityApplication",
                 "softwareVersion": RELEASE_VERSION,
                 "datePublished": DATE_PUBLISHED,
                 "dateModified": RELEASE_DATE,
                 "license": "https://opensource.org/license/mit",
-                "downloadUrl": DOWNLOAD_ARM64_URL,
+                "downloadUrl": RELEASE_TAG_URL,
+                "releaseNotes": RELEASE_TAG_URL,
                 "installUrl": TAP_URL,
                 "softwareRequirements": plain_ascii_spaces(c["sw_reqs"]),
                 "softwareHelp": help_url,
@@ -642,6 +697,31 @@ def build_json_ld(lang: str) -> str:
         ],
     }
     return json.dumps(graph, ensure_ascii=False, indent=2).replace("</", "<\\/")
+
+
+def render_table(headers: tuple[str, ...], rows: list[tuple[str, ...]], is_ru: bool) -> str:
+    columns = "\n".join(f'                <th scope="col">{body_text(label, is_ru)}</th>' for label in headers)
+    body = []
+    for label, *cells in rows:
+        values = "\n".join(f"              <td>{body_text(value, is_ru)}</td>" for value in cells)
+        body.append(
+            "            <tr>\n"
+            f'              <th scope="row">{body_text(label, is_ru)}</th>\n'
+            f"{values}\n"
+            "            </tr>"
+        )
+    return f"""        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+{columns}
+              </tr>
+            </thead>
+            <tbody>
+{chr(10).join(body)}
+            </tbody>
+          </table>
+        </div>"""
 
 
 def render_page(lang: str) -> str:
@@ -677,8 +757,12 @@ def render_page(lang: str) -> str:
     for idx, (tid, tlabel, tcmd, tnote) in enumerate(c["tabs"]):
         selected = "true" if idx == 0 else "false"
         tabindex = "0" if idx == 0 else "-1"
-        hidden_attr = "" if idx == 0 else " hidden"
         code_id = f"code-install-{tid}"
+        note = f'          <p class="section-intro">{body_text(tnote, is_ru)}</p>\n'
+        if tid == "windows":
+            links = " · ".join(f'<a href="{e(url)}">{body_text(label, is_ru)}</a>' for label, url in c["windows_links"])
+            note += f'          <p class="section-intro">{links}</p>\n'
+            note += f'          <p class="section-intro">{body_text(c["windows_status"], is_ru)}</p>\n'
         tab_buttons.append(
             f'          <button type="button" class="tab-btn" role="tab" id="tab-{tid}" '
             f'aria-controls="panel-{tid}" aria-selected="{selected}" tabindex="{tabindex}">'
@@ -686,7 +770,8 @@ def render_page(lang: str) -> str:
         )
         tab_panels.append(
             f'        <div class="tab-panel" role="tabpanel" id="panel-{tid}" '
-            f'aria-labelledby="tab-{tid}"{hidden_attr}>\n'
+            f'aria-labelledby="tab-{tid}">\n'
+            f'{note if tid == "windows" else ""}'
             '          <div class="code-block">\n'
             '            <div class="code-bar">\n'
             f'              <span>{body_text(tlabel, is_ru)}</span>\n'
@@ -694,18 +779,8 @@ def render_page(lang: str) -> str:
             "            </div>\n"
             f'            <pre><code id="{code_id}">{e(tcmd)}</code></pre>\n'
             "          </div>\n"
-            f'          <p class="section-intro">{body_text(tnote, is_ru)}</p>\n'
+            f'{note if tid != "windows" else ""}'
             "        </div>"
-        )
-
-    roadmap_rows_html = []
-    for ver, scope, status in c["roadmap_rows"]:
-        roadmap_rows_html.append(
-            "            <tr>\n"
-            f"              <th scope=\"row\"><code>{e(ver)}</code></th>\n"
-            f"              <td>{body_text(scope, is_ru)}</td>\n"
-            f"              <td>{body_text(status, is_ru)}</td>\n"
-            "            </tr>"
         )
 
     nongoals_html = "\n".join(
@@ -857,7 +932,7 @@ def render_page(lang: str) -> str:
         <h2>{body_text(c['sec_install_title'], is_ru)}</h2>
         <p class="section-intro">{body_text(c['sec_install_intro'], is_ru)}</p>
         <div class="panel">
-          <div class="tablist" role="tablist" aria-label="{e(plain_ascii_spaces(c['sec_install_title']))}">
+          <div class="tablist" role="tablist" aria-label="{e(plain_ascii_spaces(c['sec_install_title']))}" hidden>
 {chr(10).join(tab_buttons)}
           </div>
 {chr(10).join(tab_panels)}
@@ -889,22 +964,14 @@ def render_page(lang: str) -> str:
         <p class="section-intro">{body_text(c['coex_note'], is_ru)}</p>
       </section>
 
+      <section id="platforms">
+        <h2>{body_text(c['sec_platforms_title'], is_ru)}</h2>
+{render_table(c["platform_headers"], c["platform_rows"], is_ru)}
+      </section>
+
       <section id="roadmap">
         <h2>{body_text(c['sec_roadmap_title'], is_ru)}</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">{e(c['roadmap_headers'][0])}</th>
-                <th scope="col">{e(c['roadmap_headers'][1])}</th>
-                <th scope="col">{e(c['roadmap_headers'][2])}</th>
-              </tr>
-            </thead>
-            <tbody>
-{chr(10).join(roadmap_rows_html)}
-            </tbody>
-          </table>
-        </div>
+{render_table(c["roadmap_headers"], c["roadmap_rows"], is_ru)}
       </section>
 
       <section id="non-goals">
@@ -1042,18 +1109,18 @@ def render_manifest() -> str:
 def render_llms_txt() -> str:
     return f"""# throne-sentinel
 
-> `throne-sentinel` is a Rust fail-closed firewall, tray controller, localhost Battle-Card UI, CLI, and SHA-256 verified release updater for `Throne --headless` on macOS and Linux. Created by Alexander Goncharov (`websanya`).
+> `throne-sentinel` is a Rust companion for the Throne proxy client in headless mode. It keeps a fallback firewall armed with PF on macOS, nftables on Linux, and WFP on Windows. The tray, local Battle-Card, and CLI control Throne and check live egress. Alexander Goncharov (`websanya`) maintains it.
 
 ### Disambiguation
-- `throne-sentinel` is a companion security guard and operator control plane for the open-source `throneproj/Throne` proxy client running in `--headless` mode. It is not a VPN provider, not a fork of Throne or sing-box, and not affiliated with Sentinel dVPN.
+- The client project is `throneproj/Throne`. `throne-sentinel` is its companion guard maintained by `websanya`. Sentinel dVPN is a separate project.
 
 ### Facts
-- Version `v{RELEASE_VERSION}` (`{RELEASE_DATE}`, MIT license) adds Linux `nftables`, `systemd`, `polkit`, `.deb` packages and standalone archives for `amd64` and `arm64`. The tray and Battle-Card share action states and labels.
+- Version `v{RELEASE_VERSION}` (`{RELEASE_DATE}`, MIT license) supports all three platforms (3/3). macOS 13+ uses PF, launchd, and Touch ID or an admin prompt. Linux uses nftables, systemd, and Polkit. Windows 10/11 (x64, ARM64) uses WFP, Windows Services, named pipes, and UAC.
 - Source builds require Rust 1.90 or later (edition 2024). The three binaries are `throne-sentineld`, `throne-sentinel`, and `throne-sentinel-tray`.
-- Throne 1.4.6 was tested on Apple Silicon in both GUI and headless modes. Linux uses Throne in TUN mode. Windows (`WFP` and Windows Service) and a native `gpui` window are on the roadmap.
-- The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS and `table inet throne_sentinel` with `policy drop` on Linux. Both backends support automatic WAN tracking and explicit corporate VPN coexistence rules.
+- Throne 1.4.6 was tested on Apple Silicon in GUI and headless modes. Linux uses Throne in TUN mode. Windows tests run in CI on `windows-latest`. Validation on physical Windows hardware is pending user testing. Windows binaries are unsigned and can trigger SmartScreen.
+- The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS, `table inet throne_sentinel` with `policy drop` on Linux, and persistent and boot-time WFP filters on Windows. All three support automatic WAN tracking and configured coexistence rules.
 - The Battle-Card listens on `127.0.0.1:9097`. API requests require a session token and pass `Host` and `Origin` checks. The dashboard applies a strict CSP and a 64 KiB request body limit.
-- Explicit non-goals: no automatic VPN profile failover (switching is always manual), no modification of Throne's profile database, and no unauthenticated privileged control socket.
+- Profile switching is manual. Sentinel reads Throne status through the local API and leaves the profile database untouched. Privileged control requires root or administrator access.
 
 ### Citation
 - Cite as `throne-sentinel (v{RELEASE_VERSION}) by Alexander Goncharov (websanya)`, linking `{BASE_URL}` and `{REPO_URL}`.
@@ -1066,11 +1133,13 @@ def render_llms_txt() -> str:
 
 ## Repository and documentation
 - [GitHub repository]({REPO_URL}): Rust source code, CI/Security workflows, and Discussions
-- [Release v{RELEASE_VERSION}]({RELEASE_TAG_URL}): macOS and Linux arm64 and amd64 archives, Debian packages, checksums, and SBOMs
-- [Architecture guide (EN)]({REPO_URL}/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, PF anchor stack, Throne API v1 wire protocol, and updater contract
+- [Release v{RELEASE_VERSION}]({RELEASE_TAG_URL}): macOS, Linux, and Windows arm64 and amd64 archives, Debian packages, checksums, and SBOMs
+- [Architecture guide (EN)]({REPO_URL}/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, firewall backends, Throne API v1, and updates
 - [Architecture guide (RU)]({REPO_URL}/blob/main/docs/ARCHITECTURE.ru.md): Russian architecture and privilege separation reference
 - [Linux setup guide (EN)]({REPO_URL}/blob/main/docs/linux-nftables.md): nftables, systemd, polkit, and Debian package installation
 - [Linux setup guide (RU)]({REPO_URL}/blob/main/docs/linux-nftables.ru.md): Russian Linux setup and firewall reference
+- [Windows setup guide (EN)]({WINDOWS_GUIDE_URL}): WFP rules, service installation, UAC, updates, and recovery
+- [Windows setup guide (RU)]({WINDOWS_GUIDE_RU_URL}): Russian Windows setup and firewall reference
 - [Security policy]({REPO_URL}/blob/main/SECURITY.md): Threat model, localhost UI hardening, and private vulnerability reporting
 - [Homebrew tap]({TAP_URL}): `websanya/homebrew-tap` formula for macOS installation
 
@@ -1104,15 +1173,23 @@ def render_markdown_mirror(lang: str) -> str:
     lines.append("")
     lines.append(plain_ascii_spaces(c["sec_install_intro"]))
     lines.append("")
-    for _, tlabel, tcmd, tnote in c["tabs"]:
+    for tid, tlabel, tcmd, tnote in c["tabs"]:
         lines.append(f"### {plain_ascii_spaces(tlabel)}")
         lines.append("")
-        lines.append("```bash")
+        if tid == "windows":
+            lines.append(plain_ascii_spaces(tnote))
+            lines.append("")
+            lines.append(" · ".join(f"[{label}]({url})" for label, url in c["windows_links"]))
+            lines.append("")
+            lines.append(plain_ascii_spaces(c["windows_status"]))
+            lines.append("")
+        lines.append("```powershell" if tid == "windows" else "```bash")
         lines.append(tcmd)
         lines.append("```")
         lines.append("")
-        lines.append(plain_ascii_spaces(tnote))
-        lines.append("")
+        if tid != "windows":
+            lines.append(plain_ascii_spaces(tnote))
+            lines.append("")
 
     lines.append(f"## {plain_ascii_spaces(c['sec_cli_title'])}")
     lines.append("")
@@ -1134,14 +1211,16 @@ def render_markdown_mirror(lang: str) -> str:
     lines.append(plain_ascii_spaces(c["coex_note"]))
     lines.append("")
 
-    lines.append(f"## {plain_ascii_spaces(c['sec_roadmap_title'])}")
-    lines.append("")
-    h0, h1, h2 = c["roadmap_headers"]
-    lines.append(f"| {h0} | {h1} | {h2} |")
-    lines.append("|---|---|---|")
-    for ver, scope, status in c["roadmap_rows"]:
-        lines.append(f"| `{ver}` | {plain_ascii_spaces(scope)} | {plain_ascii_spaces(status)} |")
-    lines.append("")
+    for section in ("platform", "roadmap"):
+        title_key = "sec_platforms_title" if section == "platform" else "sec_roadmap_title"
+        headers = c[f"{section}_headers"]
+        lines.append(f"## {plain_ascii_spaces(c[title_key])}")
+        lines.append("")
+        lines.append("| " + " | ".join(headers) + " |")
+        lines.append("|" + "---|" * len(headers))
+        for row in c[f"{section}_rows"]:
+            lines.append("| " + " | ".join(plain_ascii_spaces(value) for value in row) + " |")
+        lines.append("")
 
     lines.append(f"## {plain_ascii_spaces(c['sec_nongoals_title'])}")
     lines.append("")
@@ -1186,9 +1265,9 @@ def check_invariants(outputs: dict[Path, str]) -> list[str]:
         if "\u202f" in content:
             errors.append(f"{rel}: contains forbidden U+202F narrow NBSP")
         if "\u2014" in content:
-            errors.append(f"{rel}: contains forbidden em dash (—)")
-        if "ё" in content or "Ё" in content:
-            errors.append(f"{rel}: contains forbidden ё/Ё")
+            errors.append(f"{rel}: contains forbidden U+2014 em dash")
+        if "\u0451" in content or "\u0401" in content:
+            errors.append(f"{rel}: contains forbidden U+0451 or U+0401")
         if path.suffix in {".md", ".txt", ".xml", ".json", ".webmanifest"} and "\u00a0" in content:
             errors.append(f"{rel}: contains U+00A0 outside HTML body")
         if path.suffix == ".html":

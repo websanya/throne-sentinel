@@ -4,6 +4,23 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-10
+
+Windows joins macOS and Linux. The fallback guard runs as a Windows service and keeps its WFP policy armed across Throne restarts.
+
+### Added
+
+- The `windows-wfp` backend uses `windows-sys` 0.61 directly, without shell commands. It registers a persistent WFP provider and sublayer and installs persistent and boot-time filters at `ALE_AUTH_CONNECT_V4` and `ALE_AUTH_CONNECT_V6`. The persistent rules descend from weight 15 to 1. They permit loopback, DHCP, IGMP, NDP, Throne AppIDs, Wintun and coexistence interface LUIDs, and `allow_cidrs`. The DNS rule blocks TCP and UDP ports 53 and 853, including Smart Multi-Homed Name Resolution traffic from `Dnscache`, before the LAN CIDR permits. The last rules block the active WAN adapter and deny all remaining traffic. The daemon reconnects to BFE and repairs missing or modified filters.
+- `firewall.interface = "auto"` tracks the physical WAN adapter via IP Helper (`GetIfTable2` and `GetIpForwardTable2`). The egress probe reports Windows offline when it finds no active default route.
+- `ThroneSentinel` depends on BFE. The optional `ThroneHeadless` service depends on `ThroneSentinel` and `Tcpip`. The SCM wrapper runs Throne in a Job Object with `KILL_ON_JOB_CLOSE`. The local control pipe `\\.\pipe\throne-sentineld` grants access to LocalSystem and built-in administrators with `D:P(A;;GA;;;SY)(A;;GA;;;BA)` and rejects remote clients with `PIPE_REJECT_REMOTE_CLIENTS`. Desktop actions elevate through `ShellExecuteExW` with `runas`, strip the verbatim disk prefix from the executable path, and quote arguments for `CommandLineToArgvW` parsing.
+- The Windows CLI supports `install [--with-headless]`, `verify`, `rollback`, `unlock-direct`, `mode gui|headless`, `stop`, `start`, and `uninstall [--purge-config]`.
+- The release workflow builds Windows ZIPs for `amd64` on `windows-latest` and `arm64` on `windows-11-arm`. Each includes the template from `packaging/windows/config.windows.toml`. The deterministic `scripts/render-windows-manifests.py` renderer generates WinGet 1.9.0 schema and Scoop manifests for those archives. See the Windows setup guides in [English](docs/windows-wfp.md) and [Russian](docs/windows-wfp.ru.md).
+
+### Changed
+
+- On Windows, `self-update` atomically renames each installed executable to a `.prev.<PID>` backup. `update-throne` renames the entire Throne directory to a `.prev.<PID>` backup before swapping in the staged tree. Both check ACL trust and attempt rollback if the update fails. ZIP extraction rejects Windows device names and alternate data stream paths.
+- The Windows tray uses `windows_subsystem = "windows"`, updates its hover tooltip from live status, queries services through read-only SCM handles, and starts CLI actions with `CREATE_NO_WINDOW`.
+
 ## [0.3.0] - 2026-12-10
 
 Linux gains a fail-closed firewall and packaged installs, and the tray and Battle-Card now share action states and labels.

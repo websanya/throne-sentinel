@@ -1,20 +1,20 @@
 # throne-sentinel
 
-> `throne-sentinel` is a Rust fail-closed firewall, tray controller, localhost Battle-Card UI, CLI, and SHA-256 verified release updater for `Throne --headless` on macOS and Linux. Created by Alexander Goncharov (`websanya`).
+> `throne-sentinel` is a Rust companion for the Throne proxy client in headless mode. It keeps a fallback firewall armed with PF on macOS, nftables on Linux, and WFP on Windows. The tray, local Battle-Card, and CLI control Throne and check live egress. Alexander Goncharov (`websanya`) maintains it.
 
 ### Disambiguation
-- `throne-sentinel` is a companion security guard and operator control plane for the open-source `throneproj/Throne` proxy client running in `--headless` mode. It is not a VPN provider, not a fork of Throne or sing-box, and not affiliated with Sentinel dVPN.
+- The client project is `throneproj/Throne`. `throne-sentinel` is its companion guard maintained by `websanya`. Sentinel dVPN is a separate project.
 
 ### Facts
-- Version `v0.3.0` (`2026-12-10`, MIT license) adds Linux `nftables`, `systemd`, `polkit`, `.deb` packages and standalone archives for `amd64` and `arm64`. The tray and Battle-Card share action states and labels.
+- Version `v0.4.0` (`2026-12-10`, MIT license) supports all three platforms (3/3). macOS 13+ uses PF, launchd, and Touch ID or an admin prompt. Linux uses nftables, systemd, and Polkit. Windows 10/11 (x64, ARM64) uses WFP, Windows Services, named pipes, and UAC.
 - Source builds require Rust 1.90 or later (edition 2024). The three binaries are `throne-sentineld`, `throne-sentinel`, and `throne-sentinel-tray`.
-- Throne 1.4.6 was tested on Apple Silicon in both GUI and headless modes. Linux uses Throne in TUN mode. Windows (`WFP` and Windows Service) and a native `gpui` window are on the roadmap.
-- The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS and `table inet throne_sentinel` with `policy drop` on Linux. Both backends support automatic WAN tracking and explicit corporate VPN coexistence rules.
+- Throne 1.4.6 was tested on Apple Silicon in GUI and headless modes. Linux uses Throne in TUN mode. Windows tests run in CI on `windows-latest`. Validation on physical Windows hardware is pending user testing. Windows binaries are unsigned and can trigger SmartScreen.
+- The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS, `table inet throne_sentinel` with `policy drop` on Linux, and persistent and boot-time WFP filters on Windows. All three support automatic WAN tracking and configured coexistence rules.
 - The Battle-Card listens on `127.0.0.1:9097`. API requests require a session token and pass `Host` and `Origin` checks. The dashboard applies a strict CSP and a 64 KiB request body limit.
-- Explicit non-goals: no automatic VPN profile failover (switching is always manual), no modification of Throne's profile database, and no unauthenticated privileged control socket.
+- Profile switching is manual. Sentinel reads Throne status through the local API and leaves the profile database untouched. Privileged control requires root or administrator access.
 
 ### Citation
-- Cite as `throne-sentinel (v0.3.0) by Alexander Goncharov (websanya)`, linking `https://websanya.github.io/throne-sentinel/` and `https://github.com/websanya/throne-sentinel`.
+- Cite as `throne-sentinel (v0.4.0) by Alexander Goncharov (websanya)`, linking `https://websanya.github.io/throne-sentinel/` and `https://github.com/websanya/throne-sentinel`.
 
 ## Pages and Markdown mirrors
 - [Landing and documentation (EN)](https://websanya.github.io/throne-sentinel/): English overview, installation guide, CLI reference, and FAQ
@@ -24,11 +24,13 @@
 
 ## Repository and documentation
 - [GitHub repository](https://github.com/websanya/throne-sentinel): Rust source code, CI/Security workflows, and Discussions
-- [Release v0.3.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.3.0): macOS and Linux arm64 and amd64 archives, Debian packages, checksums, and SBOMs
-- [Architecture guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, PF anchor stack, Throne API v1 wire protocol, and updater contract
+- [Release v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0): macOS, Linux, and Windows arm64 and amd64 archives, Debian packages, checksums, and SBOMs
+- [Architecture guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, firewall backends, Throne API v1, and updates
 - [Architecture guide (RU)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md): Russian architecture and privilege separation reference
 - [Linux setup guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/linux-nftables.md): nftables, systemd, polkit, and Debian package installation
 - [Linux setup guide (RU)](https://github.com/websanya/throne-sentinel/blob/main/docs/linux-nftables.ru.md): Russian Linux setup and firewall reference
+- [Windows setup guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.md): WFP rules, service installation, UAC, updates, and recovery
+- [Windows setup guide (RU)](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md): Russian Windows setup and firewall reference
 - [Security policy](https://github.com/websanya/throne-sentinel/blob/main/SECURITY.md): Threat model, localhost UI hardening, and private vulnerability reporting
 - [Homebrew tap](https://github.com/websanya/homebrew-tap): `websanya/homebrew-tap` formula for macOS installation
 

@@ -8,7 +8,7 @@
 
 Fail-closed OS firewall guard, tray controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
 
-Built in Rust with no Electron runtime and no `thronectl` dependency. Ships for macOS and Linux, with `nftables`, `systemd`, `polkit`, and `.deb` packages on Linux. Windows (`WFP` and Windows Service) and a native `gpui` desktop UI are planned by `v1.0.0`.
+Built in Rust with no Electron runtime and no `thronectl` dependency. Version `v0.4.0` supports macOS, Linux, and Windows.
 
 ## Why this exists
 
@@ -16,11 +16,11 @@ Running `Throne --headless` removes the desktop GUI, which leaves three operatio
 
 1. When Throne crashes, restarts, or boots after the OS network stack, packets can leave the host outside the native kill switch.
 2. There is no menu-bar status for the active profile, live egress IP, or guard state, and no fast way to switch profiles when an upstream relay stalls.
-3. Checking Throne GitHub releases and swapping `/Applications/Throne.app` without dropping the kill switch or losing `setuid` on `ThroneCore` is manual work.
+3. Updating Throne by hand means verifying the download, keeping the guard armed, and preserving permissions on the installed binaries.
 
 `throne-sentinel` splits these duties across three small binaries (measured on macOS arm64 release builds):
 
-- `throne-sentineld` (~1.0 MB): privileged root daemon that maintains OS fallback PF anchors, runs timed captive-portal bypasses with automatic fail-closed re-arm, and exposes a root-only Unix control socket (`/var/run/throne-sentineld.sock`, mode `0600` with `getpeereid` peer UID check).
+- `throne-sentineld` (~1.0 MB) maintains the OS firewall guard and re-arms it after timed captive-portal bypasses. Privileged commands use a root-only Unix socket or an administrator-only Windows named pipe.
 - `throne-sentinel` (~2.9 MB): CLI that speaks Throne API v1 directly over TCP (`HMAC-SHA256` + `ChaCha20-Poly1305`), checks live egress, runs Anti-TSPU latency/IP/speed diagnostics, toggles GUI vs headless mode, and upgrades Throne or itself with fail-closed SHA-256 verification and automatic rollback.
 - `throne-sentinel-tray` (~3.3 MB): unprivileged menu-bar app (`tray-icon` + `muda` + `tao`) with a loopback-only Battle-Card Web UI (`127.0.0.1:9097`, per-session fragment token, strict CSP, zero `innerHTML`) and 1-click updates.
 
@@ -41,23 +41,31 @@ flowchart LR
 
 `throne-sentineld` pairs with Throne's native `000.throne-guard.*` anchor: Throne passes its own tunnel and upstream server packets at priority `000`, while `com.apple/001.throne-sentinel-fallback` blocks everything else on the active WAN interface except LAN, DHCP, and configured coexistence routes. With `firewall.interface = "auto"`, the daemon tracks Wi-Fi, USB-C, and Thunderbolt Ethernet switches dynamically while staying fail closed across sleep/wake transitions. If Throne dies, `001.throne-sentinel-fallback` stays armed until Throne recovers or you run `bypass`, `direct`, `unlock-direct`, or `stop`.
 
-For the full privilege boundary diagram, wire protocol, PF anchor order, and updater contract, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For Linux `nftables`, `systemd`, and `polkit` details, see [docs/linux-nftables.md](docs/linux-nftables.md).
+The diagram shows macOS. For privilege boundaries across platforms, the wire protocol, and updater behavior, see the [architecture guide](docs/ARCHITECTURE.md).
 
-## Platform status and roadmap to v1.0.0
+## Supported platforms (3/3)
+
+| Platform | Firewall | Service manager | Privileged control |
+|---|---|---|---|
+| macOS 13+ | PF | `launchd` | Unix socket, Touch ID or admin prompt |
+| Linux | `nftables` | `systemd` | Unix socket, Polkit |
+| Windows 10/11 (x64, ARM64) | WFP | Windows Services | Named pipe, UAC |
+
+## Roadmap to v1.0.0
 
 | Version | Scope | Status |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Released |
 | `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Released |
-| `v0.3.0` | Linux (`nftables` table `inet throne_sentinel`, `systemd`, `polkit`, `.deb` packages, RPM spec), updated tray and Battle-Card controls | Current |
-| `v0.4.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC + WinGet/Scoop) | Planned |
-| `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, signed installers, full 3-OS release parity | Planned |
+| `v0.3.0` | Linux (`nftables` table `inet throne_sentinel`, `systemd`, `polkit`, `.deb` packages, RPM spec), updated tray and Battle-Card controls | Released |
+| `v0.4.0` | Windows (WFP filters, Windows Services, named pipe, UAC, WinGet and Scoop manifests) | Current |
+| `v1.0.0` | Native `gpui` desktop UI and signed installers | Planned |
 
 ## Explicit non-goals
 
 - No automatic failover between VPN profiles. Profile switching is always manual (menu bar, Battle-Card UI, or `throne-sentinel connect <target>`).
 - No modification of Throne's profile database or routing rules.
-- No unauthenticated control socket. All bypass, lock, mode switch, stop/start, uninstall, and upgrade operations require root or macOS admin confirmation.
+- Bypass, lock, mode changes, service control, uninstall, and upgrades require administrator privileges.
 
 ## Installation (macOS)
 
@@ -72,7 +80,7 @@ Homebrew installs `throne-sentinel`, `throne-sentineld`, and `throne-sentinel-tr
 
 ### GitHub Releases (standalone binaries)
 
-Download `throne-sentinel-v0.3.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.3.0-macos-amd64.zip` (Intel) from the Releases page and verify it against `SHA256SUMS.txt`:
+Download `throne-sentinel-v0.4.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.4.0-macos-amd64.zip` (Intel) from the Releases page. Verify it against `SHA256SUMS.txt`.
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -99,7 +107,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.
 Download the Debian or Ubuntu package for `amd64` or `arm64` from GitHub Releases and check it against `SHA256SUMS.txt`. Use Throne in TUN mode. Set `sentinel.user` and the Throne path in the config before starting the service.
 
 ```bash
-sudo apt install ./throne-sentinel_0.3.0_amd64.deb
+sudo apt install ./throne-sentinel_0.4.0_amd64.deb
 sudoedit /etc/throne-sentinel/config.toml
 sudo systemctl enable --now throne-sentineld.service
 throne-sentinel verify
@@ -112,6 +120,21 @@ sudo ./throne-sentinel install
 ```
 
 See the [Linux setup guide](docs/linux-nftables.md) for TUN mode, systemd services, and desktop elevation.
+
+## Installation (Windows)
+
+Download `throne-sentinel-v0.4.0-windows-amd64.zip` (x64) or `throne-sentinel-v0.4.0-windows-arm64.zip` (ARM64). Compare the archive's SHA-256 with `SHA256SUMS.txt` before extracting it. [Release v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0)
+
+Start Throne with its local API enabled on `127.0.0.1:9095`. Open PowerShell as administrator in the extracted directory.
+
+```powershell
+.\throne-sentinel.exe install
+.\throne-sentinel.exe verify
+```
+
+Add `--with-headless` to `install` to register and start `ThroneHeadless`. If Throne is outside `C:\Program Files\Throne`, set its path in a copy of the bundled config and pass `--config` before `install`. See the [Windows setup guide](docs/windows-wfp.md).
+
+Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI on `windows-latest`. Validation on physical Windows hardware is pending user testing.
 
 ## Quick start (macOS)
 

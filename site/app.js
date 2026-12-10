@@ -109,6 +109,11 @@
         activate(tabs[nextIdx], true);
       });
     });
+
+    if (tabs.length) {
+      activate(tabs[0], false);
+      tablist.hidden = false;
+    }
   });
 
   // Copy buttons for code blocks

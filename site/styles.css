@@ -459,6 +459,7 @@ h3 {
   color: var(--panel);
 }
 
+.tablist[hidden],
 .tab-panel[hidden] {
   display: none;
 }

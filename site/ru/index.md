@@ -1,26 +1,26 @@
 # throne-sentinel (RU)
 
-При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила в PF на macOS и в nftables на Linux и отслеживает активный WAN-интерфейс. Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card.
+При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила в PF на macOS, nftables на Linux и WFP на Windows. Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card.
 
 ## Три небольших бинарника и четкая граница привилегий
 
-Повседневное управление туннелем работает без прав администратора. Для bypass, смены режима и обновления CLI запрашивает Touch ID или подтверждение администратора на macOS и использует polkit на Linux.
+Для повседневного управления туннелем права администратора не нужны. Для обхода защиты, смены режима и обновлений CLI повышает права через Touch ID или диалог администратора на macOS, Polkit на Linux или UAC на Windows.
 
 ### `throne-sentineld` (Привилегированный демон)
 
-Держит резервный якорь PF на macOS и отдельную таблицу nftables с политикой drop для исходящего трафика на Linux. Отслеживает активный WAN-интерфейс, возвращает защиту после временного bypass и проверяет права клиента при подключении к root-сокету.
+Держит якорь PF на macOS, отдельную таблицу nftables на Linux и постоянные и загрузочные фильтры WFP на Windows. Отслеживает физический WAN-интерфейс и восстанавливает защиту после временного обхода. Для привилегированных команд использует Unix-сокет или именованный канал Windows.
 
 ### `throne-sentinel` (CLI и обновления)
 
-Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением зависаний Fake-Green), переключает режимы GUI и headless без утечек и обновляет Throne со сверкой SHA-256, проверкой контракта и автоматическим откатом .prev.
+Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением зависаний Fake-Green) и переключает режимы GUI и headless. Перед обновлением сверяет SHA-256. Если проверка после установки выявит сбой, CLI может откатить обновление.
 
-### `throne-sentinel-tray` (Интерфейс без прав root)
+### `throne-sentinel-tray` (Интерфейс без прав администратора)
 
-Работает в меню-баре macOS или системном трее Linux. Battle-Card открывается на 127.0.0.1:9097 и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет сессионный токен, Host и Origin и применяет строгий CSP.
+Работает в меню-баре macOS и системном трее Linux и Windows. Battle-Card открывается на 127.0.0.1:9097 и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет сессионный токен, Host и Origin и применяет строгий CSP.
 
-## Установка на macOS и Linux
+## Установка на macOS, Linux и Windows
 
-('На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.',)
+('На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows скачайте ZIP-архив. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.',)
 
 ### Homebrew (macOS)
 
@@ -36,11 +36,11 @@ sudo throne-sentinel verify
 ### Debian / Ubuntu (.deb)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel_0.3.0_amd64.deb &&
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt &&
-deb_checksum=$(awk '$2 == "throne-sentinel_0.3.0_amd64.deb"' SHA256SUMS.txt) &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel_0.4.0_amd64.deb &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt &&
+deb_checksum=$(awk '$2 == "throne-sentinel_0.4.0_amd64.deb"' SHA256SUMS.txt) &&
 [ -n "$deb_checksum" ] && printf '%s\n' "$deb_checksum" | sha256sum -c - &&
-sudo apt install ./throne-sentinel_0.3.0_amd64.deb &&
+sudo apt install ./throne-sentinel_0.4.0_amd64.deb &&
 sudoedit /etc/throne-sentinel/config.toml &&
 sudo systemctl enable --now throne-sentineld.service &&
 throne-sentinel verify
@@ -48,11 +48,24 @@ throne-sentinel verify
 
 В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.
 
+### Windows (ZIP)
+
+Скачайте ZIP для x64 (amd64) или ARM64 и перед распаковкой сверьте SHA-256 по SHA256SUMS.txt. Запустите Throne с включенным локальным API и откройте PowerShell от имени администратора в каталоге с распакованными файлами.
+
+[Релиз v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0) · [Руководство для Windows](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md)
+
+Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Тесты Windows запускаются в CI на windows-latest. Результатов проверки на физических ПК с Windows пока нет.
+
+```powershell
+.\throne-sentinel.exe install
+.\throne-sentinel.exe verify
+```
+
 ### Архив (macOS)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel-v0.4.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
@@ -72,7 +85,7 @@ sudo ~/.local/bin/throne-sentinel install --with-headless
 
 ## Основные команды и быстрый возврат в прямой интернет
 
-При проблемах с captive-порталом или локальной сетью можно одной командой временно открыть прямой доступ или полностью выгрузить все фоновые службы.
+В Windows выполняйте команды управления службами в PowerShell от имени администратора. На macOS и Linux добавьте sudo перед командой.
 
 ```bash
 throne-sentinel status                 # Статус Throne, активный WAN, файрвол и внешний IP
@@ -80,13 +93,13 @@ throne-sentinel connect best --group 1 # Подключить профиль с 
 throne-sentinel test --kind deep       # Проверка Anti-TSPU без разрыва туннеля (пинг + IP + скорость)
 throne-sentinel bypass 5               # Пауза стража на 5 минут с автовозвратом в fail-closed
 throne-sentinel mode gui               # Переключиться на оконный Throne
-sudo throne-sentinel stop              # Остановить службы и снять резервные правила
-sudo throne-sentinel uninstall         # Удалить автономную установку
+throne-sentinel stop                   # Остановить службы и снять резервные правила
+throne-sentinel uninstall              # Удалить автономную установку
 ```
 
 ## Совместимость с корпоративным VPN и слоевой конфиг
 
-Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS и в /etc/throne-sentinel/config.toml на Linux. Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон throne-sentineld пользовательские оверлеи никогда не читает.
+Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS и в /etc/throne-sentinel/config.toml на Linux. В Windows используется C:\ProgramData\Throne Sentinel\config.toml. CLI и трей могут переопределять параметры из ~/.config/throne-sentinel/config.toml на Unix или %APPDATA%\Throne Sentinel\config.toml на Windows. Демон читает системную конфигурацию.
 
 ```toml
 [throne]
@@ -105,17 +118,25 @@ allow_interfaces = ["wg0"]
 dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh"
 ```
 
-В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux.
+В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux. В Windows используйте allow_interfaces и allow_cidrs для совместной работы с другими VPN.
 
-## Поддержка платформ и план до v1.0.0
+## Поддерживаемые платформы (3/3)
+
+| Платформа | Файрвол | Управление службами | Привилегированные команды |
+|---|---|---|---|
+| macOS 13+ | PF | launchd | Unix-сокет, Touch ID или диалог администратора |
+| Linux | nftables | systemd | Unix-сокет, Polkit |
+| Windows 10/11 (x64, ARM64) | WFP | Службы Windows | Именованный канал, UAC |
+
+## План до v1.0.0
 
 | Версия | Платформа и состав | Статус |
 |---|---|---|
-| `v0.1.0` | macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI | Выпущена |
-| `v0.2.0` | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Выпущена |
-| `v0.3.0` | Linux: таблица nftables inet throne_sentinel, systemd, polkit, пакеты .deb, RPM-спецификация. Обновленные действия в трее и Battle-Card. | Текущая |
-| `v0.4.0` | Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop | В планах |
-| `v1.0.0` | Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |
+| v0.1.0 | macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI | Выпущена |
+| v0.2.0 | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Выпущена |
+| v0.3.0 | Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией | Выпущена |
+| v0.4.0 | Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop | Текущая |
+| v1.0.0 | Нативное окно на gpui и подписанные установщики | В планах |
 
 ## Чего проект намеренно не делает
 
@@ -139,4 +160,4 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 
 ### Как отключить все службы и вернуть обычный прямой интернет?
 
-Выполните sudo throne-sentinel stop, чтобы остановить службы и снять резервные правила файрвола. Команда sudo throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок и оставляет программу установленной.
+Команда throne-sentinel stop останавливает службы и снимает резервные правила файрвола. Команда throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок. В Windows запустите PowerShell от имени администратора. На macOS и Linux добавьте sudo перед командой.

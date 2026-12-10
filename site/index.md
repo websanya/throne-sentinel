@@ -1,26 +1,26 @@
 # throne-sentinel (EN)
 
-If Throne crashes, traffic can escape the tunnel. throne-sentinel keeps a fallback firewall armed through PF on macOS or nftables on Linux and tracks the active WAN interface. Use the tray or local Battle-Card to check the guard and switch profiles.
+If Throne crashes, traffic can escape the tunnel. throne-sentinel keeps a fallback firewall armed through PF on macOS, nftables on Linux, and WFP on Windows. Use the tray or local Battle-Card to check the guard and switch profiles.
 
 ## Three small binaries, clear privilege boundary
 
-Daily tunnel controls stay unprivileged. Only the firewall daemon holds root, and every bypass, mode switch, or upgrade requires elevation. On the desktop, the CLI uses Touch ID or an administrator prompt on macOS and polkit on Linux.
+Daily tunnel controls run without administrator privileges. Bypass, mode changes, and updates require elevation through Touch ID or an admin prompt on macOS, Polkit on Linux, or UAC on Windows.
 
 ### `throne-sentineld` (Privileged daemon)
 
-Maintains a PF fallback anchor on macOS and a dedicated nftables table with an output drop policy on Linux. Tracks the active physical WAN interface, re-arms after timed bypasses, and checks peer credentials on the root-only Unix socket.
+Maintains a PF anchor on macOS, a dedicated nftables table on Linux, and persistent and boot-time WFP filters on Windows. Tracks the physical WAN interface and re-arms after timed bypasses. Privileged commands use a root-only Unix socket or an administrator-only named pipe.
 
 ### `throne-sentinel` (CLI and updater)
 
-Speaks Throne API v1 directly over encrypted localhost TCP (HMAC-SHA256 + ChaCha20-Poly1305) with no thronectl dependency. Runs non-disruptive Anti-TSPU deep tests (latency, exit IP, throughput with Fake-Green stall detection), switches cleanly between GUI and headless modes, and upgrades Throne with SHA-256 checks, contract verification, and automatic .prev rollback.
+Speaks Throne API v1 directly over encrypted localhost TCP (HMAC-SHA256 + ChaCha20-Poly1305) with no thronectl dependency. Runs non-disruptive Anti-TSPU deep tests (latency, exit IP, throughput with Fake-Green stall detection), switches cleanly between GUI and headless modes, and verifies SHA-256 before upgrades. Platform-specific health checks can trigger rollback.
 
 ### `throne-sentinel-tray` (Unprivileged UI)
 
-Runs in the macOS menu bar or Linux system tray and serves the Battle-Card on 127.0.0.1:9097. Both views use the same action states and labels. The dashboard checks a per-session token, Host, and Origin, and enforces a strict CSP.
+Runs in the macOS menu bar or the Linux or Windows system tray. Serves the Battle-Card on 127.0.0.1:9097. Both views use the same action states and labels. The dashboard checks a per-session token, Host, and Origin, and enforces a strict CSP.
 
-## Install on macOS or Linux
+## Install on macOS, Linux or Windows
 
-Use Homebrew on macOS or the .deb package on Debian and Ubuntu. Enable the Throne API on 127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path before starting the service.
+Use Homebrew on macOS, the .deb package on Debian and Ubuntu, or a ZIP on Windows. Enable the Throne API on 127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path before starting the service.
 
 ### Homebrew (macOS)
 
@@ -36,11 +36,11 @@ Use brew upgrade websanya/tap/throne-sentinel to update the Homebrew package.
 ### Debian / Ubuntu (.deb)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel_0.3.0_amd64.deb &&
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt &&
-deb_checksum=$(awk '$2 == "throne-sentinel_0.3.0_amd64.deb"' SHA256SUMS.txt) &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel_0.4.0_amd64.deb &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt &&
+deb_checksum=$(awk '$2 == "throne-sentinel_0.4.0_amd64.deb"' SHA256SUMS.txt) &&
 [ -n "$deb_checksum" ] && printf '%s\n' "$deb_checksum" | sha256sum -c - &&
-sudo apt install ./throne-sentinel_0.3.0_amd64.deb &&
+sudo apt install ./throne-sentinel_0.4.0_amd64.deb &&
 sudoedit /etc/throne-sentinel/config.toml &&
 sudo systemctl enable --now throne-sentineld.service &&
 throne-sentinel verify
@@ -48,11 +48,24 @@ throne-sentinel verify
 
 The example uses amd64. On ARM, use the arm64 package. On a fresh install, start the service after editing the config.
 
+### Windows (ZIP)
+
+Download the x64 (amd64) or ARM64 ZIP and verify its SHA-256 against SHA256SUMS.txt before extracting. Start Throne with its local API enabled, then open PowerShell as administrator in the extracted directory.
+
+[Release v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0) · [Windows setup guide](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.md)
+
+The Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI on windows-latest. Validation on physical Windows hardware is pending user testing.
+
+```powershell
+.\throne-sentinel.exe install
+.\throne-sentinel.exe verify
+```
+
 ### Standalone (macOS)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel-v0.4.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
@@ -72,7 +85,7 @@ Requires Rust 1.90 or later. Logs go to /var/log/throne-sentinel/ and ~/Library/
 
 ## Day-to-day commands and escape hatches
 
-You can drop to normal direct internet or unload every background service in one command whenever a captive portal or local network issue gets in the way.
+Run service commands from an administrator PowerShell on Windows. Prefix them with sudo on macOS and Linux.
 
 ```bash
 throne-sentinel status                 # Throne, active WAN, firewall guard, and egress IP
@@ -80,13 +93,13 @@ throne-sentinel connect best --group 1 # Connect lowest-latency profile in group
 throne-sentinel test --kind deep       # Non-disruptive Anti-TSPU check (ping + IP + speed)
 throne-sentinel bypass 5               # Timed 5m DIRECT bypass with auto fail-closed re-arm
 throne-sentinel mode gui               # Switch back to desktop Throne
-sudo throne-sentinel stop              # Stop services and remove fallback rules
-sudo throne-sentinel uninstall         # Remove a standalone install
+throne-sentinel stop                   # Stop services and remove fallback rules
+throne-sentinel uninstall              # Remove a standalone install
 ```
 
 ## Corporate VPN coexistence and layered config
 
-System settings live in /Library/Application Support/Throne Sentinel/config.toml on macOS and /etc/throne-sentinel/config.toml on Linux. Unprivileged CLI and tray runs deep-merge ~/.config/throne-sentinel/config.toml on top for preferences like default_group and egress_endpoints. Root throne-sentineld never reads user overlays.
+System settings live in /Library/Application Support/Throne Sentinel/config.toml on macOS and /etc/throne-sentinel/config.toml on Linux. Windows uses C:\ProgramData\Throne Sentinel\config.toml. The CLI and tray can read an overlay from ~/.config/throne-sentinel/config.toml on Unix or %APPDATA%\Throne Sentinel\config.toml on Windows. The daemon reads the system config.
 
 ```toml
 [throne]
@@ -105,17 +118,25 @@ allow_interfaces = ["wg0"]
 dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh"
 ```
 
-The example uses a macOS hook path. Coexistence files and hooks must be regular, root-owned files with no group or world write bits. Hooks run without a shell, with a 3-second timeout and 64 KiB output cap. The daemon checks the rules with pfctl on macOS or nft on Linux.
+The example uses a macOS hook path. Coexistence files and hooks must be regular, root-owned files with no group or world write bits. Hooks run without a shell, with a 3-second timeout and 64 KiB output cap. The daemon checks the rules with pfctl on macOS or nft on Linux. On Windows, use allow_interfaces and allow_cidrs for coexistence.
 
-## Platform status and roadmap to v1.0.0
+## Supported platforms (3/3)
+
+| Platform | Firewall | Service manager | Privileged control |
+|---|---|---|---|
+| macOS 13+ | PF | launchd | Unix socket, Touch ID or admin prompt |
+| Linux | nftables | systemd | Unix socket, Polkit |
+| Windows 10/11 (x64, ARM64) | WFP | Windows Services | Named pipe, UAC |
+
+## Roadmap to v1.0.0
 
 | Version | Platform and scope | Status |
 |---|---|---|
-| `v0.1.0` | macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI | Released |
-| `v0.2.0` | macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives | Released |
-| `v0.3.0` | Linux: nftables table inet throne_sentinel, systemd, polkit, .deb packages, RPM spec. Updated tray and Battle-Card controls. | Current |
-| `v0.4.0` | Windows: Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet and Scoop packages | Planned |
-| `v1.0.0` | Native gpui desktop window replacing the temporary localhost web UI, signed installers, full 3-OS parity | Planned |
+| v0.1.0 | macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI | Released |
+| v0.2.0 | macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives | Released |
+| v0.3.0 | Linux with nftables, systemd, Polkit, .deb packages, and an RPM spec | Released |
+| v0.4.0 | Windows with WFP filters, Windows Services, named pipes, UAC, and WinGet and Scoop manifests | Current |
+| v1.0.0 | Native gpui desktop window and signed installers | Planned |
 
 ## Explicit non-goals
 
@@ -139,4 +160,4 @@ Yes. Run throne-sentinel mode gui or choose Switch Throne to GUI in the menu bar
 
 ### How do I disable everything and get normal direct internet back?
 
-Run sudo throne-sentinel stop to stop services and remove the fallback firewall rules. Run sudo throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation.
+Run throne-sentinel stop to stop services and remove the fallback firewall rules. Use throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation. Open an administrator PowerShell on Windows or prefix either command with sudo on macOS and Linux.
