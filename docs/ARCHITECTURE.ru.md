@@ -2,20 +2,20 @@
 
 `throne-sentinel` разделяет привилегии вокруг `Throne --headless`. Системный kill switch остается закрытым (fail-closed) при падении, перезапуске или позднем старте Throne после сетевого стека ОС, а повседневный интерфейс и CLI работают без прав root.
 
-Документ описывает продакшен-архитектуру на macOS и точки расширения под Linux (`nftables`) и Windows (`WFP`).
+В `v0.3.0` используются PF на macOS и `nftables` на Linux. На Linux демон загружает `table inet throne_sentinel` с политикой `drop` для исходящего трафика и работает под `systemd`. За повышение прав в графической сессии отвечает `polkit`. См. [руководство по настройке Linux](linux-nftables.ru.md).
 
 ## Структура воркспейса
 
-Воркспейс Rust (`edition = "2024"`, MSRV `1.85`) разбит на три библиотеки и три бинарника:
+Воркспейс Rust (`edition = "2024"`, MSRV `1.90`) разбит на три библиотеки и три бинарника:
 
 - `crates/sentinel-core`: схема конфигурации, слоевой загрузчик TOML, валидация параметров (имена интерфейсов, имена пользователей, CIDR, HTTPS-эндпоинты egress), сравнение SemVer и типы IPC для Unix-сокета (`DaemonStatus`, `ControlRequest`, `ControlResponse`).
 - `crates/sentinel-api`: нативный клиент шифрованного TCP-протокола Throne API v1, динамическое определение адреса локального `inbound`-прокси, проверка egress по цепочке HTTPS-эндпоинтов и fail-closed загрузчик релизов GitHub с проверкой SHA-256 и безопасной распаковкой ZIP.
-- `crates/sentinel-fw`: трейт `FirewallBackend`, боевой бэкенд `MacosPfBackend` для macOS и заготовки рендереров `LinuxNftBackend` (`v0.3.0`) и `WindowsWfpBackend` (`v0.4.0`).
-- `crates/sentinel-daemon` (`throne-sentineld`): привилегированный root-демон, который сверяет якоря PF каждые `poll_interval_secs`, ведет таймер временного bypass и бессрочный DIRECT-режим, а также слушает root-сокет управления.
-- `crates/sentinel-cli` (`throne-sentinel`): CLI оператора, мост повышения прав через Touch ID и диалог администратора (`--gui-auth`), установщик macOS LaunchDaemon, переключатель режимов (`gui` и `headless`) и атомарный апдейтер.
-- `crates/sentinel-tray` (`throne-sentinel-tray`): непривилегированное приложение в меню-баре macOS (`tray-icon`, `muda`, `tao`) со встроенным локальным Battle-Card Web UI (`tiny_http`).
+- `crates/sentinel-fw` содержит трейт `FirewallBackend`, бэкенды `MacosPfBackend` и `LinuxNftBackend` (`linux-nftables`), а также заготовку `WindowsWfpBackend`.
+- `crates/sentinel-daemon` (`throne-sentineld`) сверяет правила файрвола каждые `poll_interval_secs`, управляет временным bypass и бессрочным режимом DIRECT, слушает root-сокет управления.
+- `crates/sentinel-cli` (`throne-sentinel`) обрабатывает команды, повышает права через `--gui-auth`, устанавливает службы LaunchDaemon или systemd, переключает режимы и выполняет атомарные обновления.
+- `crates/sentinel-tray` (`throne-sentinel-tray`) работает без root в меню-баре macOS или системном трее Linux и обслуживает локальный Battle-Card Web UI (`tiny_http`).
 
-## Границы процессов и привилегий
+## Границы процессов и привилегий macOS
 
 ```mermaid
 flowchart TB
@@ -143,6 +143,6 @@ macOS вычисляет подъякоря внутри `com.apple/*` в лек
 ## План по платформам
 
 - `v0.2.0`: продакшен-релиз для macOS (динамический `auto` WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, настраиваемая группа профилей, динамический `inbound`-порт, резервные egress-эндпоинты и предсобранные архивы для Homebrew tap).
-- `v0.3.0`: бэкенд Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, повышение прав через `polkit`, пакеты `.deb` и `.rpm`).
+- В `v0.3.0` вышли бэкенд `nftables` для Linux, службы `systemd`, повышение прав через `polkit`, пакеты `.deb` и RPM-спецификация.
 - `v0.4.0`: бэкенд Windows (Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop).
 - `v1.0.0`: нативное десктопное окно на `gpui` вместо временного локального веб-UI, подписанные инсталляторы и полный паритет по трем ОС.

@@ -2,20 +2,20 @@
 
 `throne-sentinel` runs as a split-privilege control plane around `Throne --headless`. It keeps the network kill switch fail closed even if Throne crashes, restarts, or boots after the OS network stack, while keeping day-to-day UI and CLI operations unprivileged.
 
-This document describes the `v0.2.0` macOS production architecture and the backend seams prepared for Linux (`nftables`) and Windows (`WFP`).
+Version `v0.3.0` ships with macOS PF and Linux `nftables` backends. On Linux, the daemon runs under `systemd` and applies `table inet throne_sentinel` with an output policy of `drop`. Desktop actions elevate through `polkit`. See the [Linux setup and firewall guide](linux-nftables.md).
 
 ## Workspace layout
 
-The Rust workspace (`edition = "2024"`, MSRV `1.85`) is split into three libraries and three binaries:
+The Rust workspace (`edition = "2024"`, MSRV `1.90`) is split into three libraries and three binaries:
 
 - `crates/sentinel-core`: configuration schema, TOML layered loader, input validation (interface names, usernames, CIDRs, HTTPS egress endpoints), SemVer comparison, and Unix socket IPC types (`DaemonStatus`, `ControlRequest`, `ControlResponse`).
 - `crates/sentinel-api`: native Throne API v1 encrypted TCP client, live `inbound` proxy address resolution, ordered HTTPS egress prober, and fail-closed GitHub release downloader with SHA-256 verification and zip safety checks.
-- `crates/sentinel-fw`: `FirewallBackend` trait, `MacosPfBackend` (active on macOS), and stub renderers for `LinuxNftBackend` (`v0.3.0`) and `WindowsWfpBackend` (`v0.4.0`).
-- `crates/sentinel-daemon` (`throne-sentineld`): privileged root daemon that reconciles PF anchors every `poll_interval_secs`, manages timed bypasses and indefinite DIRECT pauses, and serves the root-only control socket.
-- `crates/sentinel-cli` (`throne-sentinel`): operator CLI, Touch ID / Admin elevation bridge (`--gui-auth`), macOS LaunchDaemon installer, mode switcher (`gui` vs `headless`), and atomic updater.
-- `crates/sentinel-tray` (`throne-sentinel-tray`): unprivileged macOS menu-bar app (`tray-icon`, `muda`, `tao`) and embedded loopback Battle-Card Web UI (`tiny_http`).
+- `crates/sentinel-fw` defines `FirewallBackend` and provides `MacosPfBackend`, `LinuxNftBackend` (`linux-nftables`), and a stub `WindowsWfpBackend`.
+- `crates/sentinel-daemon` (`throne-sentineld`) reconciles firewall rules every `poll_interval_secs`, manages timed bypasses and indefinite DIRECT pauses, and serves the root-only control socket.
+- `crates/sentinel-cli` (`throne-sentinel`) handles operator commands, desktop elevation (`--gui-auth`), installation through LaunchDaemon or systemd, mode switching, and atomic updates.
+- `crates/sentinel-tray` (`throne-sentinel-tray`) runs unprivileged in the macOS menu bar or Linux system tray and serves the loopback Battle-Card Web UI (`tiny_http`).
 
-## Process and privilege boundaries
+## macOS process and privilege boundaries
 
 ```mermaid
 flowchart TB
@@ -143,6 +143,6 @@ When `throne-sentinel` is compiled with `--features packaged` (used by Homebrew)
 ## Platform roadmap
 
 - `v0.2.0`: macOS production release (dynamic `auto` WAN tracking, Throne upgrade contract verification, layered config isolation, configurable `default_group`, dynamic inbound proxy port, egress fallbacks, prebuilt Homebrew tap packages).
-- `v0.3.0`: Linux backend (`nftables` inet table `throne_sentinel`, `systemd` services, `polkit` elevation, `.deb`/`.rpm` packages).
+- `v0.3.0` ships the Linux `nftables` backend, `systemd` services, `polkit` elevation, `.deb` packages, and an RPM spec.
 - `v0.4.0`: Windows backend (Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet/Scoop packages).
 - `v1.0.0`: Native `gpui` desktop window replacing the temporary localhost Battle-Card web UI, signed/notarized installers, and full 3-OS release parity.

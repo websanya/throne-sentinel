@@ -592,13 +592,13 @@ fn main() -> Result<()> {
             let egress = probe_egress_for_config(&cfg, throne.as_ref().ok());
             let mut report = format_status_human(&cfg, throne, daemon, egress);
 
-            if let Ok(client) = ThroneClient::from_config(&cfg) {
-                if let Ok(logs) = client.logs(25) {
-                    report.push_str("\n\n--- Recent Throne Logs (25) ---\n");
-                    for l in logs.lines {
-                        report.push_str(&l.text);
-                        report.push('\n');
-                    }
+            if let Ok(client) = ThroneClient::from_config(&cfg)
+                && let Ok(logs) = client.logs(25)
+            {
+                report.push_str("\n\n--- Recent Throne Logs (25) ---\n");
+                for l in logs.lines {
+                    report.push_str(&l.text);
+                    report.push('\n');
                 }
             }
 

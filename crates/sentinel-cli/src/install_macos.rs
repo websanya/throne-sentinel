@@ -98,13 +98,12 @@ fn ensure_throne_resumed(
     let resume_deadline = Instant::now() + Duration::from_secs(5);
     let mut is_running = false;
     while Instant::now() < resume_deadline {
-        if let Ok(client) = ThroneClient::from_config(cfg) {
-            if let Ok(st) = client.status() {
-                if st.state == "running" {
-                    is_running = true;
-                    break;
-                }
-            }
+        if let Ok(client) = ThroneClient::from_config(cfg)
+            && let Ok(st) = client.status()
+            && st.state == "running"
+        {
+            is_running = true;
+            break;
         }
         thread::sleep(Duration::from_secs(1));
     }
@@ -142,12 +141,12 @@ fn ensure_throne_resumed(
 
 #[cfg(target_os = "macos")]
 fn release_pf_reference() {
-    if let Ok(content) = std::fs::read_to_string(PF_REF_FILE) {
-        if let Some(token) = content.split_whitespace().next() {
-            if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
-                let _ = Command::new("/sbin/pfctl").args(["-X", token]).status();
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(PF_REF_FILE)
+        && let Some(token) = content.split_whitespace().next()
+        && !token.is_empty()
+        && token.bytes().all(|b| b.is_ascii_digit())
+    {
+        let _ = Command::new("/sbin/pfctl").args(["-X", token]).status();
     }
     let _ = std::fs::remove_file(PF_REF_FILE);
 }
@@ -276,22 +275,22 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
 
         // Ensure Throne's native kill_switch is enabled BEFORE arming sentinel fallback PF,
         // because 001.throne-sentinel-fallback relies on Throne's 000.throne-guard.* pass-quick rules.
-        if let Ok(client) = ThroneClient::from_config(cfg) {
-            if let Ok(st) = client.status() {
-                if st.kill_switch != "armed" && st.kill_switch != "arming" {
-                    println!(
-                        "Enabling Throne native kill_switch so 000.throne-guard.* pairs with fallback PF..."
-                    );
-                    let _ = client.set_kill_switch(true);
-                    let ks_deadline = Instant::now() + Duration::from_secs(8);
-                    while Instant::now() < ks_deadline {
-                        thread::sleep(Duration::from_secs(1));
-                        if let Ok(s2) = client.status() {
-                            if s2.kill_switch == "armed" {
-                                break;
-                            }
-                        }
-                    }
+        if let Ok(client) = ThroneClient::from_config(cfg)
+            && let Ok(st) = client.status()
+            && st.kill_switch != "armed"
+            && st.kill_switch != "arming"
+        {
+            println!(
+                "Enabling Throne native kill_switch so 000.throne-guard.* pairs with fallback PF..."
+            );
+            let _ = client.set_kill_switch(true);
+            let ks_deadline = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < ks_deadline {
+                thread::sleep(Duration::from_secs(1));
+                if let Ok(s2) = client.status()
+                    && s2.kill_switch == "armed"
+                {
+                    break;
                 }
             }
         }
@@ -443,13 +442,13 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
             let mut ready = false;
             while Instant::now() < start_deadline {
                 thread::sleep(Duration::from_secs(2));
-                if let Ok(client) = ThroneClient::from_config(cfg) {
-                    if let Ok(st) = client.status() {
-                        if st.capabilities.headless && st.core {
-                            ready = true;
-                            break;
-                        }
-                    }
+                if let Ok(client) = ThroneClient::from_config(cfg)
+                    && let Ok(st) = client.status()
+                    && st.capabilities.headless
+                    && st.core
+                {
+                    ready = true;
+                    break;
                 }
             }
             if !ready {
@@ -745,12 +744,12 @@ pub fn run_switch_mode(
             let deadline = Instant::now() + Duration::from_secs(20);
             while Instant::now() < deadline {
                 thread::sleep(Duration::from_secs(1));
-                if let Ok(client) = ThroneClient::from_config(cfg) {
-                    if let Ok(s) = client.status() {
-                        if !s.capabilities.headless && s.core {
-                            break;
-                        }
-                    }
+                if let Ok(client) = ThroneClient::from_config(cfg)
+                    && let Ok(s) = client.status()
+                    && !s.capabilities.headless
+                    && s.core
+                {
+                    break;
                 }
             }
             if prev_profile_id.is_some() {
@@ -801,13 +800,13 @@ pub fn run_switch_mode(
             let mut ok = false;
             while Instant::now() < deadline {
                 thread::sleep(Duration::from_secs(2));
-                if let Ok(client) = ThroneClient::from_config(cfg) {
-                    if let Ok(s) = client.status() {
-                        if s.capabilities.headless && s.core {
-                            ok = true;
-                            break;
-                        }
-                    }
+                if let Ok(client) = ThroneClient::from_config(cfg)
+                    && let Ok(s) = client.status()
+                    && s.capabilities.headless
+                    && s.core
+                {
+                    ok = true;
+                    break;
                 }
             }
             if ok {
@@ -996,13 +995,13 @@ pub fn run_start_daemons(
             let mut ready = false;
             while Instant::now() < deadline {
                 thread::sleep(Duration::from_secs(2));
-                if let Ok(client) = ThroneClient::from_config(cfg) {
-                    if let Ok(s) = client.status() {
-                        if s.capabilities.headless && s.core {
-                            ready = true;
-                            break;
-                        }
-                    }
+                if let Ok(client) = ThroneClient::from_config(cfg)
+                    && let Ok(s) = client.status()
+                    && s.capabilities.headless
+                    && s.core
+                {
+                    ready = true;
+                    break;
                 }
             }
             if ready {
@@ -1083,14 +1082,13 @@ pub fn run_uninstall(
         }
 
         let local_cli_link = user_home.join(".local/bin/throne-sentinel");
-        if let Ok(meta) = std::fs::symlink_metadata(&local_cli_link) {
-            if meta.file_type().is_symlink() {
-                if let Ok(target) = std::fs::read_link(&local_cli_link) {
-                    let t = target.to_string_lossy();
-                    if t.contains("ThroneSentinel.app") || t.contains("Throne Sentinel") {
-                        let _ = std::fs::remove_file(&local_cli_link);
-                    }
-                }
+        if let Ok(meta) = std::fs::symlink_metadata(&local_cli_link)
+            && meta.file_type().is_symlink()
+            && let Ok(target) = std::fs::read_link(&local_cli_link)
+        {
+            let t = target.to_string_lossy();
+            if t.contains("ThroneSentinel.app") || t.contains("Throne Sentinel") {
+                let _ = std::fs::remove_file(&local_cli_link);
             }
         }
 

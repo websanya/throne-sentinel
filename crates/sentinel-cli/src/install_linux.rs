@@ -200,13 +200,12 @@ fn ensure_throne_resumed(
     let resume_deadline = Instant::now() + Duration::from_secs(5);
     let mut is_running = false;
     while Instant::now() < resume_deadline {
-        if let Ok(client) = ThroneClient::from_config(cfg) {
-            if let Ok(st) = client.status() {
-                if st.state == "running" {
-                    is_running = true;
-                    break;
-                }
-            }
+        if let Ok(client) = ThroneClient::from_config(cfg)
+            && let Ok(st) = client.status()
+            && st.state == "running"
+        {
+            is_running = true;
+            break;
         }
         thread::sleep(Duration::from_secs(1));
     }
@@ -439,13 +438,13 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
         let mut ready = false;
         while Instant::now() < deadline {
             thread::sleep(Duration::from_secs(2));
-            if let Ok(client) = ThroneClient::from_config(cfg) {
-                if let Ok(st) = client.status() {
-                    if st.capabilities.headless && st.core {
-                        ready = true;
-                        break;
-                    }
-                }
+            if let Ok(client) = ThroneClient::from_config(cfg)
+                && let Ok(st) = client.status()
+                && st.capabilities.headless
+                && st.core
+            {
+                ready = true;
+                break;
             }
         }
         if ready {
@@ -651,13 +650,13 @@ pub fn run_switch_mode(
         let mut gui_ready = false;
         while Instant::now() < deadline {
             thread::sleep(Duration::from_secs(1));
-            if let Ok(client) = ThroneClient::from_config(cfg) {
-                if let Ok(s) = client.status() {
-                    if !s.capabilities.headless && s.core {
-                        gui_ready = true;
-                        break;
-                    }
-                }
+            if let Ok(client) = ThroneClient::from_config(cfg)
+                && let Ok(s) = client.status()
+                && !s.capabilities.headless
+                && s.core
+            {
+                gui_ready = true;
+                break;
             }
         }
         if gui_ready {
@@ -700,13 +699,13 @@ pub fn run_switch_mode(
         let mut ok = false;
         while Instant::now() < deadline {
             thread::sleep(Duration::from_secs(2));
-            if let Ok(client) = ThroneClient::from_config(cfg) {
-                if let Ok(s) = client.status() {
-                    if s.capabilities.headless && s.core {
-                        ok = true;
-                        break;
-                    }
-                }
+            if let Ok(client) = ThroneClient::from_config(cfg)
+                && let Ok(s) = client.status()
+                && s.capabilities.headless
+                && s.core
+            {
+                ok = true;
+                break;
             }
         }
         if ok {
@@ -821,13 +820,13 @@ pub fn run_start_daemons(
         let mut ready = false;
         while Instant::now() < deadline {
             thread::sleep(Duration::from_secs(2));
-            if let Ok(client) = ThroneClient::from_config(cfg) {
-                if let Ok(s) = client.status() {
-                    if s.capabilities.headless && s.core {
-                        ready = true;
-                        break;
-                    }
-                }
+            if let Ok(client) = ThroneClient::from_config(cfg)
+                && let Ok(s) = client.status()
+                && s.capabilities.headless
+                && s.core
+            {
+                ready = true;
+                break;
             }
         }
         if ready {
@@ -888,14 +887,12 @@ pub fn run_uninstall(
             "/usr/local/bin/throne-sentinel-tray",
         ] {
             let p = Path::new(link);
-            if let Ok(meta) = std::fs::symlink_metadata(p) {
-                if meta.file_type().is_symlink() {
-                    if let Ok(target) = std::fs::read_link(p) {
-                        if target.to_string_lossy().contains("throne-sentinel") {
-                            let _ = std::fs::remove_file(p);
-                        }
-                    }
-                }
+            if let Ok(meta) = std::fs::symlink_metadata(p)
+                && meta.file_type().is_symlink()
+                && let Ok(target) = std::fs::read_link(p)
+                && target.to_string_lossy().contains("throne-sentinel")
+            {
+                let _ = std::fs::remove_file(p);
             }
         }
     }

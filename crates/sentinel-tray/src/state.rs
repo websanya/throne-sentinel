@@ -234,10 +234,10 @@ pub fn lock_snapshot(shared: &SharedSnapshot) -> MutexGuard<'_, AppSnapshot> {
 }
 
 pub fn compute_health_and_title(snap: &AppSnapshot) -> (HealthState, String) {
-    if let Some(eg) = &snap.egress {
-        if eg.offline {
-            return (HealthState::Gray, " OFF".to_string());
-        }
+    if let Some(eg) = &snap.egress
+        && eg.offline
+    {
+        return (HealthState::Gray, " OFF".to_string());
     }
 
     if let Some(ds) = &snap.daemon {
@@ -272,10 +272,10 @@ pub fn compute_health_and_title(snap: &AppSnapshot) -> (HealthState, String) {
         return (HealthState::Orange, format!(" {tag}~"));
     }
 
-    if let Some(eg) = &snap.egress {
-        if !eg.ok {
-            return (HealthState::Orange, format!(" {tag}?"));
-        }
+    if let Some(eg) = &snap.egress
+        && !eg.ok
+    {
+        return (HealthState::Orange, format!(" {tag}?"));
     }
 
     (HealthState::Green, format!(" {tag}"))
@@ -375,12 +375,12 @@ pub fn find_cli_binary() -> Option<PathBuf> {
     }
     // Fall back to sibling binary next to the canonicalized tray executable
     // nosemgrep: rust.lang.security.current-exe.current-exe
-    if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("throne-sentinel");
-            if sibling.is_file() {
-                return Some(sibling);
-            }
+    if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize)
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("throne-sentinel");
+        if sibling.is_file() {
+            return Some(sibling);
         }
     }
     std::env::var("HOME")
@@ -434,19 +434,18 @@ pub fn copy_to_clipboard(text: &str) -> Result<()> {
         use std::process::Stdio;
 
         // Prefer wl-copy on Wayland (keeps selection alive after command returns and works without XWayland)
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            if let Ok(mut child) = Command::new("wl-copy")
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && let Ok(mut child) = Command::new("wl-copy")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(text.as_bytes());
-                }
-                if child.wait().map(|s| s.success()).unwrap_or(false) {
-                    return Ok(());
-                }
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().map(|s| s.success()).unwrap_or(false) {
+                return Ok(());
             }
         }
     }
@@ -526,12 +525,12 @@ pub fn build_diagnostics_text(cfg: &SentinelConfig, snap: &AppSnapshot) -> Strin
             ));
         }
     }
-    if let Ok(client) = ThroneClient::from_config(cfg) {
-        if let Ok(logs) = client.logs(20) {
-            out.push("\n--- Recent Throne Logs (20) ---".to_string());
-            for l in logs.lines {
-                out.push(l.text);
-            }
+    if let Ok(client) = ThroneClient::from_config(cfg)
+        && let Ok(logs) = client.logs(20)
+    {
+        out.push("\n--- Recent Throne Logs (20) ---".to_string());
+        for l in logs.lines {
+            out.push(l.text);
         }
     }
     out.join("\n")

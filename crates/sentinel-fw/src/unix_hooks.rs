@@ -41,17 +41,16 @@ pub(crate) fn verify_root_owned_safe(path: &Path, require_exec: bool) -> Result<
             path.display()
         );
     }
-    if let Some(parent) = path.parent() {
-        if let Ok(pmeta) = std::fs::symlink_metadata(parent) {
-            if pmeta.uid() != 0 || (pmeta.mode() & 0o022) != 0 {
-                bail!(
-                    "refusing coexistence path inside unsafe parent {} (uid={}, mode={:o})",
-                    parent.display(),
-                    pmeta.uid(),
-                    pmeta.mode() & 0o777
-                );
-            }
-        }
+    if let Some(parent) = path.parent()
+        && let Ok(pmeta) = std::fs::symlink_metadata(parent)
+        && (pmeta.uid() != 0 || (pmeta.mode() & 0o022) != 0)
+    {
+        bail!(
+            "refusing coexistence path inside unsafe parent {} (uid={}, mode={:o})",
+            parent.display(),
+            pmeta.uid(),
+            pmeta.mode() & 0o777
+        );
     }
     Ok(())
 }

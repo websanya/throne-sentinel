@@ -252,13 +252,14 @@ impl SentinelConfig {
             None
         };
 
-        if let Some(up) = user_path {
-            if up != system_path && up.exists() {
-                let overlay = read_toml_value(up)?;
-                match &mut merged {
-                    Some(base) => merge_toml_value(base, overlay),
-                    None => merged = Some(overlay),
-                }
+        if let Some(up) = user_path
+            && up != system_path
+            && up.exists()
+        {
+            let overlay = read_toml_value(up)?;
+            match &mut merged {
+                Some(base) => merge_toml_value(base, overlay),
+                None => merged = Some(overlay),
             }
         }
 
@@ -352,10 +353,10 @@ impl SentinelConfig {
     }
 
     pub fn resolve_api_key_file(&self) -> PathBuf {
-        if let Ok(env_path) = std::env::var("THRONE_KEY_FILE") {
-            if !env_path.trim().is_empty() {
-                return PathBuf::from(env_path);
-            }
+        if let Ok(env_path) = std::env::var("THRONE_KEY_FILE")
+            && !env_path.trim().is_empty()
+        {
+            return PathBuf::from(env_path);
         }
         if !self.throne.api_key_file.trim().is_empty() {
             return expand_tilde(&self.throne.api_key_file);
@@ -420,10 +421,10 @@ impl SentinelConfig {
 }
 
 pub fn expand_tilde(path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home).join(rest);
     }
     PathBuf::from(path)
 }

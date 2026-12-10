@@ -65,13 +65,13 @@ fn create_private_staging_dir(prefix: &str) -> Result<tempfile::TempDir> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if is_root() {
         let parent = Path::new(ROOT_STAGING_PARENT);
-        if let Ok(meta) = std::fs::symlink_metadata(parent) {
-            if meta.file_type().is_symlink() {
-                bail!(
-                    "refusing symlink at privileged staging directory {}",
-                    parent.display()
-                );
-            }
+        if let Ok(meta) = std::fs::symlink_metadata(parent)
+            && meta.file_type().is_symlink()
+        {
+            bail!(
+                "refusing symlink at privileged staging directory {}",
+                parent.display()
+            );
         }
         std::fs::create_dir_all(parent)
             .with_context(|| format!("create staging parent {}", parent.display()))?;
@@ -115,38 +115,35 @@ fn find_file_recursive(dir: &Path, filename: &str, max_depth: usize) -> Option<P
     let entries = std::fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.is_dir() {
-            if let Some(found) = find_file_recursive(&p, filename, max_depth - 1) {
-                return Some(found);
-            }
+        if p.is_dir()
+            && let Some(found) = find_file_recursive(&p, filename, max_depth - 1)
+        {
+            return Some(found);
         }
     }
     None
 }
 
 pub fn detect_installed_throne_version(cfg: &SentinelConfig) -> String {
-    if let Ok(client) = ThroneClient::from_config(cfg) {
-        if let Ok(st) = client.status() {
-            if !st.version.trim().is_empty() {
-                return st.version;
-            }
-        }
+    if let Ok(client) = ThroneClient::from_config(cfg)
+        && let Ok(st) = client.status()
+        && !st.version.trim().is_empty()
+    {
+        return st.version;
     }
     #[cfg(target_os = "macos")]
     {
         let plist = Path::new(&cfg.throne.app_path).join("Contents/Info.plist");
-        if plist.exists() {
-            if let Ok(out) = Command::new("/usr/libexec/PlistBuddy")
+        if plist.exists()
+            && let Ok(out) = Command::new("/usr/libexec/PlistBuddy")
                 .args(["-c", "Print :CFBundleShortVersionString"])
                 .arg(&plist)
                 .output()
-            {
-                if out.status.success() {
-                    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    if !v.is_empty() {
-                        return v;
-                    }
-                }
+            && out.status.success()
+        {
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !v.is_empty() {
+                return v;
             }
         }
     }
@@ -175,10 +172,10 @@ pub fn evaluate_upgrade_contract(
     if expect_headless && !status.capabilities.headless {
         bail!("upgraded Throne missing capabilities.headless=true");
     }
-    if let Some(err) = status.kill_switch_error.as_deref() {
-        if !err.trim().is_empty() {
-            bail!("upgraded Throne reported kill_switch_error: {err}");
-        }
+    if let Some(err) = status.kill_switch_error.as_deref()
+        && !err.trim().is_empty()
+    {
+        bail!("upgraded Throne reported kill_switch_error: {err}");
     }
     if expect_running {
         if !status.core || status.state != "running" {
@@ -197,13 +194,14 @@ pub fn evaluate_upgrade_contract(
         if native_guard_present == Some(false) {
             bail!("upgraded Throne did not arm native firewall guard");
         }
-        if let Some(eg) = egress {
-            if !eg.offline && !eg.ok {
-                bail!(
-                    "upgraded Throne failed live egress verification: {}",
-                    eg.error.as_deref().unwrap_or("unknown error")
-                );
-            }
+        if let Some(eg) = egress
+            && !eg.offline
+            && !eg.ok
+        {
+            bail!(
+                "upgraded Throne failed live egress verification: {}",
+                eg.error.as_deref().unwrap_or("unknown error")
+            );
         }
     }
     Ok(())
@@ -221,17 +219,14 @@ fn check_native_guard_anchor() -> Option<bool> {
     let anchors = String::from_utf8_lossy(&out.stdout);
     for line in anchors.lines() {
         let name = line.trim();
-        if name.starts_with("com.apple/000.throne-guard.") {
-            if let Ok(rules) = Command::new("/sbin/pfctl")
+        if name.starts_with("com.apple/000.throne-guard.")
+            && let Ok(rules) = Command::new("/sbin/pfctl")
                 .args(["-a", name, "-s", "rules"])
                 .output()
-            {
-                if rules.status.success()
-                    && !String::from_utf8_lossy(&rules.stdout).trim().is_empty()
-                {
-                    return Some(true);
-                }
-            }
+            && rules.status.success()
+            && !String::from_utf8_lossy(&rules.stdout).trim().is_empty()
+        {
+            return Some(true);
         }
     }
     Some(false)
@@ -555,23 +550,23 @@ fn upgrade_throne_macos(
 
     // Preserve setuid root:wheel on ThroneCore (verifying regular non-symlink file via lstat first)
     let core_bin = new_app.join("Contents/MacOS/ThroneCore");
-    if is_root() {
-        if let Ok(core_meta) = std::fs::symlink_metadata(&core_bin) {
-            if core_meta.file_type().is_symlink() || !core_meta.is_file() {
-                bail!(
-                    "refusing to apply setuid to non-regular file {}",
-                    core_bin.display()
-                );
-            }
-            let _ = Command::new("/usr/sbin/chown")
-                .arg("root:wheel")
-                .arg(&core_bin)
-                .status();
-            let _ = Command::new("/bin/chmod")
-                .arg("4755")
-                .arg(&core_bin)
-                .status();
+    if is_root()
+        && let Ok(core_meta) = std::fs::symlink_metadata(&core_bin)
+    {
+        if core_meta.file_type().is_symlink() || !core_meta.is_file() {
+            bail!(
+                "refusing to apply setuid to non-regular file {}",
+                core_bin.display()
+            );
         }
+        let _ = Command::new("/usr/sbin/chown")
+            .arg("root:wheel")
+            .arg(&core_bin)
+            .status();
+        let _ = Command::new("/bin/chmod")
+            .arg("4755")
+            .arg(&core_bin)
+            .status();
     }
 
     let target_app = PathBuf::from(&cfg.throne.app_path);
@@ -638,34 +633,32 @@ fn upgrade_throne_macos(
     let mut initial_status: Option<ThroneStatus> = None;
     while Instant::now() < api_deadline {
         thread::sleep(Duration::from_secs(2));
-        if let Ok(client) = ThroneClient::from_config(cfg) {
-            if let Ok(st) = client.status() {
-                if !st.version.trim().is_empty() {
-                    initial_status = Some(st);
-                    break;
-                }
-            }
+        if let Ok(client) = ThroneClient::from_config(cfg)
+            && let Ok(st) = client.status()
+            && !st.version.trim().is_empty()
+        {
+            initial_status = Some(st);
+            break;
         }
     }
 
     // 2. If a profile was active before upgrade and bootStart has not resumed it yet, resume explicitly
-    if was_running {
-        if let Some(ref st) = initial_status {
-            if let Ok(client) = ThroneClient::from_config(cfg) {
-                if st.kill_switch != "armed" {
-                    let _ = client.set_kill_switch(true);
-                }
-                if st.state != "running" || !st.core {
-                    if let Some(pid) = prev_profile_id {
-                        let _ = client.connect_profile(pid, false);
-                    } else {
-                        let _ = client.connect_last(false);
-                    }
-                }
-                if prev_tun && !st.tun {
-                    let _ = client.set_tun(true);
-                }
+    if was_running
+        && let Some(ref st) = initial_status
+        && let Ok(client) = ThroneClient::from_config(cfg)
+    {
+        if st.kill_switch != "armed" {
+            let _ = client.set_kill_switch(true);
+        }
+        if st.state != "running" || !st.core {
+            if let Some(pid) = prev_profile_id {
+                let _ = client.connect_profile(pid, false);
+            } else {
+                let _ = client.connect_last(false);
             }
+        }
+        if prev_tun && !st.tun {
+            let _ = client.set_tun(true);
         }
     }
 
@@ -828,10 +821,11 @@ fn upgrade_throne_linux(
     }
     let _ = std::fs::set_permissions(&staged_throne, std::fs::Permissions::from_mode(0o755));
     let staged_core = staged_root.join("ThroneCore");
-    if let Ok(core_meta) = std::fs::symlink_metadata(&staged_core) {
-        if core_meta.is_file() && !core_meta.file_type().is_symlink() {
-            let _ = std::fs::set_permissions(&staged_core, std::fs::Permissions::from_mode(0o755));
-        }
+    if let Ok(core_meta) = std::fs::symlink_metadata(&staged_core)
+        && core_meta.is_file()
+        && !core_meta.file_type().is_symlink()
+    {
+        let _ = std::fs::set_permissions(&staged_core, std::fs::Permissions::from_mode(0o755));
     }
 
     let target_dir = PathBuf::from(&cfg.throne.app_path);
@@ -900,33 +894,31 @@ fn upgrade_throne_linux(
     let mut initial_status: Option<ThroneStatus> = None;
     while Instant::now() < api_deadline {
         thread::sleep(Duration::from_secs(2));
-        if let Ok(client) = ThroneClient::from_config(cfg) {
-            if let Ok(st) = client.status() {
-                if !st.version.trim().is_empty() {
-                    initial_status = Some(st);
-                    break;
-                }
-            }
+        if let Ok(client) = ThroneClient::from_config(cfg)
+            && let Ok(st) = client.status()
+            && !st.version.trim().is_empty()
+        {
+            initial_status = Some(st);
+            break;
         }
     }
 
-    if was_running {
-        if let Some(ref st) = initial_status {
-            if let Ok(client) = ThroneClient::from_config(cfg) {
-                if st.kill_switch != "armed" {
-                    let _ = client.set_kill_switch(true);
-                }
-                if st.state != "running" || !st.core {
-                    if let Some(pid) = prev_profile_id {
-                        let _ = client.connect_profile(pid, false);
-                    } else {
-                        let _ = client.connect_last(false);
-                    }
-                }
-                if prev_tun && !st.tun {
-                    let _ = client.set_tun(true);
-                }
+    if was_running
+        && let Some(ref st) = initial_status
+        && let Ok(client) = ThroneClient::from_config(cfg)
+    {
+        if st.kill_switch != "armed" {
+            let _ = client.set_kill_switch(true);
+        }
+        if st.state != "running" || !st.core {
+            if let Some(pid) = prev_profile_id {
+                let _ = client.connect_profile(pid, false);
+            } else {
+                let _ = client.connect_last(false);
             }
+        }
+        if prev_tun && !st.tun {
+            let _ = client.set_tun(true);
         }
     }
 
@@ -1220,11 +1212,10 @@ pub fn run_self_update(
                 thread::sleep(Duration::from_millis(500));
                 if let Ok(resp) =
                     send_control_request(&cfg.sentinel.control_socket, &ControlRequest::Ping)
+                    && resp.ok
                 {
-                    if resp.ok {
-                        healthy = true;
-                        break;
-                    }
+                    healthy = true;
+                    break;
                 }
             }
             if !healthy {
@@ -1264,11 +1255,10 @@ pub fn run_self_update(
                 thread::sleep(Duration::from_millis(500));
                 if let Ok(resp) =
                     send_control_request(&cfg.sentinel.control_socket, &ControlRequest::Ping)
+                    && resp.ok
                 {
-                    if resp.ok {
-                        healthy = true;
-                        break;
-                    }
+                    healthy = true;
+                    break;
                 }
             }
             if !healthy {

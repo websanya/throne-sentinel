@@ -55,16 +55,16 @@ fn build_agent(proxy_addr: Option<&str>, timeout_secs: u64) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(8)))
         .timeout_global(Some(Duration::from_secs(timeout_secs)))
         .max_redirects(5);
-    if let Some(addr) = proxy_addr {
-        if !addr.trim().is_empty() {
-            let url = if addr.contains("://") {
-                addr.to_string()
-            } else {
-                format!("http://{addr}")
-            };
-            if let Ok(p) = ureq::Proxy::new(&url) {
-                cfg = cfg.proxy(Some(p));
-            }
+    if let Some(addr) = proxy_addr
+        && !addr.trim().is_empty()
+    {
+        let url = if addr.contains("://") {
+            addr.to_string()
+        } else {
+            format!("http://{addr}")
+        };
+        if let Ok(p) = ureq::Proxy::new(&url) {
+            cfg = cfg.proxy(Some(p));
         }
     }
     cfg.build().into()
@@ -169,10 +169,10 @@ fn pick_matching_asset(assets: &[GhAsset], proxy_addr: Option<&str>) -> Option<R
                 .and_then(|d| d.strip_prefix("sha256:"))
                 .map(|s| s.to_lowercase())
                 .filter(|s| is_valid_sha256_hex(s));
-            if sha.is_none() {
-                if let Some(cs) = find_checksum_asset(assets) {
-                    sha = fetch_checksum_for_asset(&cs.browser_download_url, &a.name, proxy_addr);
-                }
+            if sha.is_none()
+                && let Some(cs) = find_checksum_asset(assets)
+            {
+                sha = fetch_checksum_for_asset(&cs.browser_download_url, &a.name, proxy_addr);
             }
             return Some(ReleaseAssetInfo {
                 name: a.name.clone(),

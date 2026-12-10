@@ -6,9 +6,9 @@
 [![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Fail-closed OS firewall guard, menu-bar controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
+Fail-closed OS firewall guard, tray controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
 
-Built in Rust with no Electron runtime and no `thronectl` dependency. Currently ships for macOS (tested on Apple Silicon against Throne 1.4.6). Linux (`nftables` + `systemd`), Windows (`WFP` + Windows Service), and a native `gpui` desktop UI are planned before `v1.0.0`.
+Built in Rust with no Electron runtime and no `thronectl` dependency. Ships for macOS and Linux, with `nftables`, `systemd`, `polkit`, and `.deb` packages on Linux. Windows (`WFP` and Windows Service) and a native `gpui` desktop UI are planned by `v1.0.0`.
 
 ## Why this exists
 
@@ -48,8 +48,8 @@ For the full privilege boundary diagram, wire protocol, PF anchor order, and upd
 | Version | Scope | Status |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Released |
-| `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Current |
-| `v0.3.0` | Linux (`nftables` inet table `throne_sentinel` + `systemd` units + `polkit` + `.deb`/`.rpm`) | In progress (`main`) |
+| `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Released |
+| `v0.3.0` | Linux (`nftables` table `inet throne_sentinel`, `systemd`, `polkit`, `.deb` packages, RPM spec), updated tray and Battle-Card controls | Current |
 | `v0.4.0` | Windows (Windows Filtering Platform callouts + Windows Service + UAC + WinGet/Scoop) | Planned |
 | `v1.0.0` | Native `gpui` desktop UI replacing the temporary localhost web UI, signed installers, full 3-OS release parity | Planned |
 
@@ -72,7 +72,7 @@ Homebrew installs `throne-sentinel`, `throne-sentineld`, and `throne-sentinel-tr
 
 ### GitHub Releases (standalone binaries)
 
-Download `throne-sentinel-v0.2.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.2.0-macos-amd64.zip` (Intel) from the Releases page and verify it against `SHA256SUMS.txt`:
+Download `throne-sentinel-v0.3.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.3.0-macos-amd64.zip` (Intel) from the Releases page and verify it against `SHA256SUMS.txt`:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -86,13 +86,32 @@ xattr -dr com.apple.quarantine ./throne-sentinel*
 
 ### Build from source
 
-Requires Rust 1.85+ (`edition = "2024"`):
+Requires Rust 1.90+ (`edition = "2024"`):
 
 ```bash
 cargo build --release --workspace --locked
 ./packaging/macos/build-bundle.sh
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.tray.plist
 ```
+
+## Installation (Linux)
+
+Download the Debian or Ubuntu package for `amd64` or `arm64` from GitHub Releases and check it against `SHA256SUMS.txt`. Use Throne in TUN mode. Set `sentinel.user` and the Throne path in the config before starting the service.
+
+```bash
+sudo apt install ./throne-sentinel_0.3.0_amd64.deb
+sudoedit /etc/throne-sentinel/config.toml
+sudo systemctl enable --now throne-sentineld.service
+throne-sentinel verify
+```
+
+For a standalone archive, verify the checksum, extract it, and run the installer from the extracted directory.
+
+```bash
+sudo ./throne-sentinel install
+```
+
+See the [Linux setup guide](docs/linux-nftables.md) for TUN mode, systemd services, and desktop elevation.
 
 ## Quick start (macOS)
 
