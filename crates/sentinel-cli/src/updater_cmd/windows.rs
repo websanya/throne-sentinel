@@ -12,6 +12,8 @@ use sentinel_core::{SentinelConfig, windows_trust};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 
 struct ProcessHandle(windows_sys::Win32::Foundation::HANDLE);
 
@@ -62,8 +64,8 @@ fn running_trays(dirs: &[PathBuf]) -> Result<Vec<ProcessHandle>> {
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-        QueryFullProcessImageNameW,
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, QueryFullProcessImageNameW,
     };
     // SAFETY: Process handles and the snapshot are owned, buffers are sized, and calls are checked.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -91,7 +93,7 @@ fn running_trays(dirs: &[PathBuf]) -> Result<Vec<ProcessHandle>> {
                 .eq_ignore_ascii_case("throne-sentinel-tray.exe")
             {
                 let handle = OpenProcess(
-                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
                     0,
                     entry.th32ProcessID,
                 );
@@ -602,22 +604,30 @@ pub(super) fn self_update(cfg: &SentinelConfig, stage: &Path) -> Result<()> {
             .map(|dir| dir.join("throne-sentinel-tray.exe"))
             .find(|path| path.is_file())
     {
-        match crate::install_windows::launch_desktop_process(&path) {
-            Ok(()) => {
-                for tray in &old_trays {
-                    // SAFETY: Each handle identifies an old tray in this session and installation directory.
-                    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                    if unsafe { windows_sys::Win32::System::Threading::TerminateProcess(tray.0, 0) }
-                        == 0
-                    {
-                        eprintln!(
-                            "Could not close the previous tray: {}",
-                            std::io::Error::last_os_error()
-                        );
-                    }
-                }
+        let mut all_exited = true;
+        for tray in &old_trays {
+            // SAFETY: Each handle identifies an old tray in this session and installation directory.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let terminated = unsafe { TerminateProcess(tray.0, 0) };
+            let terminate_error = (terminated == 0).then(std::io::Error::last_os_error);
+            // SAFETY: The handle stays open and was opened with PROCESS_SYNCHRONIZE.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            let wait = unsafe { WaitForSingleObject(tray.0, 3000) };
+            match wait {
+                WAIT_OBJECT_0 => continue,
+                WAIT_TIMEOUT => match terminate_error {
+                    Some(error) => eprintln!("Could not close the previous tray: {error}"),
+                    None => eprintln!("Timed out waiting for the previous tray to exit"),
+                },
+                _ => eprintln!(
+                    "Could not wait for the previous tray: {}",
+                    std::io::Error::last_os_error()
+                ),
             }
-            Err(error) => eprintln!("Updated tray could not start: {error:#}"),
+            all_exited = false;
+        }
+        if all_exited && let Err(error) = crate::install_windows::launch_desktop_process(&path) {
+            eprintln!("Updated tray could not start: {error:#}");
         }
     }
     Ok(())

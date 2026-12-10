@@ -1,4 +1,4 @@
-use super::quote_win32_arg;
+use super::{quote_win32_arg, strip_verbatim_disk_prefix};
 use anyhow::{Context, Result, bail};
 use sentinel_core::{ControlRequest, ControlResponse};
 use std::io;
@@ -220,7 +220,7 @@ pub(super) fn invoke_elevated_self(args: &[String]) -> Result<String> {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: w!("runas"),
-        lpFile: exe.as_ptr(),
+        lpFile: strip_verbatim_disk_prefix(&exe).as_ptr(),
         lpParameters: params.as_ptr(),
         nShow: SW_HIDE,
         ..Default::default()

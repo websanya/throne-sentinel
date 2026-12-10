@@ -165,6 +165,15 @@ pub(super) struct Filter {
     conditions: Vec<Value>,
 }
 
+fn filter_flags_match(expected: u32, actual: u32, boot: bool) -> bool {
+    let mut runtime_flags = FWPM_FILTER_FLAG_INDEXED;
+    if boot {
+        // BFE disables boot-time filters when persistent policy takes over.
+        runtime_flags |= FWPM_FILTER_FLAG_DISABLED;
+    }
+    expected == actual & !runtime_flags
+}
+
 impl Filter {
     fn flags(&self) -> u32 {
         if self.boot {
@@ -224,7 +233,7 @@ impl Filter {
     pub(super) fn matches(&mut self, actual: &FWPM_FILTER0) -> bool {
         if guid_key(self.layer) != guid_key(actual.layerKey)
             || guid_key(self.sublayer()) != guid_key(actual.subLayerKey)
-            || self.flags() != actual.flags
+            || !filter_flags_match(self.flags(), actual.flags, self.boot)
             || self.action != actual.action.r#type
             || actual.weight.r#type != FWP_UINT8
             || self.conditions.len() != actual.numFilterConditions as usize
@@ -434,4 +443,26 @@ pub(super) fn app_ids(path: &str) -> Result<Vec<(String, Vec<u8>)>> {
             .or_insert(id);
     }
     Ok(apps.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_only_bfe_runtime_flags() {
+        let persistent = FWPM_FILTER_FLAG_PERSISTENT;
+        let boot = FWPM_FILTER_FLAG_BOOTTIME;
+        let indexed = FWPM_FILTER_FLAG_INDEXED;
+        let disabled = FWPM_FILTER_FLAG_DISABLED;
+
+        assert!(filter_flags_match(persistent, persistent | indexed, false));
+        assert!(!filter_flags_match(
+            persistent,
+            persistent | disabled,
+            false
+        ));
+        assert!(filter_flags_match(boot, boot | disabled | indexed, true));
+        assert!(!filter_flags_match(boot, persistent | indexed, true));
+    }
 }
