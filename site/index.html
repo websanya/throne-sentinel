@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>throne-sentinel: fail-closed PF guard for Throne headless</title>
-  <meta name="description" content="Fail-closed macOS PF firewall guard, menu-bar controller, CLI, and verified updater for Throne headless, written in Rust without Electron.">
+  <title>throne-sentinel for Throne headless on macOS and Linux</title>
+  <meta name="description" content="Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f4ede0" id="meta-theme-color">
 
@@ -25,8 +25,8 @@
   <meta property="og:site_name" content="websanya Open Source">
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="ru_RU">
-  <meta property="og:title" content="throne-sentinel: fail-closed PF guard for Throne headless">
-  <meta property="og:description" content="Fail-closed macOS PF firewall guard, menu-bar controller, CLI, and verified updater for Throne headless, written in Rust without Electron.">
+  <meta property="og:title" content="throne-sentinel for Throne headless on macOS and Linux">
+  <meta property="og:description" content="Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater.">
   <meta property="og:url" content="https://websanya.github.io/throne-sentinel/">
   <meta property="og:image" content="https://websanya.github.io/throne-sentinel/og-image.png">
   <meta property="og:image:type" content="image/png">
@@ -35,8 +35,8 @@
   <meta property="og:image:alt" content="throne-sentinel macOS fail-closed PF guard and CLI status preview">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="throne-sentinel: fail-closed PF guard for Throne headless">
-  <meta name="twitter:description" content="Fail-closed macOS PF firewall guard, menu-bar controller, CLI, and verified updater for Throne headless, written in Rust without Electron.">
+  <meta name="twitter:title" content="throne-sentinel for Throne headless on macOS and Linux">
+  <meta name="twitter:description" content="Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater.">
   <meta name="twitter:image" content="https://websanya.github.io/throne-sentinel/og-image.png">
   <meta name="twitter:image:alt" content="throne-sentinel macOS fail-closed PF guard and CLI status preview">
 
@@ -92,8 +92,8 @@
       "@type": "WebPage",
       "@id": "https://websanya.github.io/throne-sentinel/#webpage",
       "url": "https://websanya.github.io/throne-sentinel/",
-      "name": "throne-sentinel: fail-closed PF guard for Throne headless",
-      "description": "Fail-closed macOS PF firewall guard, menu-bar controller, CLI, and verified updater for Throne headless, written in Rust without Electron.",
+      "name": "throne-sentinel for Throne headless on macOS and Linux",
+      "description": "Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater.",
       "inLanguage": "en",
       "isPartOf": {
         "@id": "https://websanya.github.io/#website"
@@ -105,7 +105,7 @@
         "@id": "https://websanya.ru/#/schema/person/d2396e7429f1981ab0b746873ae3a117"
       },
       "datePublished": "2026-12-09",
-      "dateModified": "2026-12-09",
+      "dateModified": "2026-12-10",
       "relatedLink": [
         "https://websanya.github.io/muos-observer/",
         "https://websanya.ru/"
@@ -127,26 +127,27 @@
       ],
       "@id": "https://websanya.github.io/throne-sentinel/#software",
       "name": "throne-sentinel",
-      "description": "Fail-closed macOS PF firewall guard, menu-bar controller, CLI, and verified updater for Throne headless, written in Rust without Electron.",
+      "description": "Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater.",
       "url": "https://websanya.github.io/throne-sentinel/",
       "codeRepository": "https://github.com/websanya/throne-sentinel",
       "programmingLanguage": "Rust",
-      "operatingSystem": "macOS",
+      "operatingSystem": "macOS, Linux",
       "applicationCategory": "SecurityApplication",
-      "softwareVersion": "0.2.0",
+      "softwareVersion": "0.3.0",
       "datePublished": "2026-12-09",
-      "dateModified": "2026-12-09",
+      "dateModified": "2026-12-10",
       "license": "https://opensource.org/license/mit",
-      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip",
+      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip",
       "installUrl": "https://github.com/websanya/homebrew-tap",
-      "softwareRequirements": "macOS 13+ (Apple Silicon or Intel), Throne 1.4.6+ with local API enabled",
+      "softwareRequirements": "macOS 13+ or Linux with nftables and systemd. Throne 1.4.6+ with the local API enabled.",
       "softwareHelp": "https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md",
       "featureList": [
         "Fail-closed macOS PF fallback guard daemon (com.apple/001.throne-sentinel-fallback)",
+        "Linux nftables fallback guard (table inet throne_sentinel), systemd, and polkit",
         "Dynamic physical WAN interface tracking (firewall.interface = auto)",
         "Native Rust Throne API v1 client (HMAC-SHA256 + ChaCha20-Poly1305)",
         "Anti-TSPU deep testing with Fake-Green stall detection",
-        "Menu-bar controller and loopback-only Battle-Card Web UI (127.0.0.1:9097)",
+        "macOS menu bar, Linux system tray, and loopback-only Battle-Card UI (127.0.0.1:9097)",
         "Fail-closed SHA-256 updater with Throne compatibility contract check and automatic rollback",
         "Corporate VPN coexistence via root-verified static and dynamic PF hooks"
       ],
@@ -191,7 +192,7 @@
           "name": "Can I switch back to the normal desktop Throne.app window?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. Run throne-sentinel mode gui (or click Switch to Throne GUI in the menu bar). Sentinel stops the headless LaunchDaemon while keeping the PF fallback anchor armed, launches desktop Throne.app under your user session, and resumes your active profile without a leak window."
+            "text": "Yes. Run throne-sentinel mode gui or choose Switch Throne to GUI in the menu bar. Sentinel stops the headless LaunchDaemon, keeps the PF fallback anchor armed, and opens Throne.app in your session."
           }
         },
         {
@@ -199,7 +200,7 @@
           "name": "How do I disable everything and get normal direct internet back?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Run sudo throne-sentinel stop to unload both daemons and flush PF anchors (zero background services), or sudo throne-sentinel unlock-direct to stay installed in indefinite direct mode. To remove every daemon, LaunchAgent, app bundle, and PF anchor cleanly, run sudo throne-sentinel uninstall."
+            "text": "Run sudo throne-sentinel stop to stop services and remove the fallback firewall rules. Run sudo throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation."
           }
         }
       ]
@@ -246,17 +247,17 @@
       </nav>
 
       <section class="hero">
-        <span class="eyebrow">Rust · macOS PF · v0.2.0 · MIT</span>
+        <span class="eyebrow">macOS · Linux · v0.3.0</span>
         <h1>Fail-closed guard and controller for Throne headless</h1>
-        <p class="lead">When Throne runs without a desktop window, a crash or late boot can leak packets outside the tunnel. throne-sentinel keeps a root macOS PF fallback anchor armed, tracks Wi-Fi and Ethernet WAN switches dynamically, and gives you a small Rust menu bar, localhost Battle-Card UI, and verified updater. Tested live on Apple Silicon against Throne 1.4.6.</p>
+        <p class="lead">If Throne crashes, traffic can escape the tunnel. throne-sentinel keeps a fallback firewall armed through PF on macOS or nftables on Linux and tracks the active WAN interface. Use the tray or local Battle-Card to check the guard and switch profiles.</p>
         <div class="pill-row">
-          <span class="pill pill-jade">3 Rust binaries (~7.2 MB total)</span>
+          <span class="pill pill-jade">3 Rust binaries</span>
           <span class="pill">Zero Electron</span>
-          <span class="pill">Auto WAN PF guard</span>
+          <span class="pill">Automatic WAN tracking</span>
           <span class="pill">No auto profile failover</span>
         </div>
         <div class="hero-links">
-          <a class="btn btn-primary" href="#install">Install on macOS</a>
+          <a class="btn btn-primary" href="#install">Install</a>
           <a class="btn" href="https://github.com/websanya/throne-sentinel">GitHub repository</a>
           <a class="btn" href="https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md">Architecture docs</a>
         </div>
@@ -268,39 +269,40 @@
 
       <section id="components">
         <h2>Three small binaries, clear privilege boundary</h2>
-        <p class="section-intro">Daily tunnel controls stay unprivileged. Only the firewall daemon holds root, and every bypass, mode switch, or upgrade goes through explicit Touch ID or admin confirmation.</p>
+        <p class="section-intro">Daily tunnel controls stay unprivileged. Only the firewall daemon holds root, and every bypass, mode switch, or upgrade requires elevation. On the desktop, the CLI uses Touch ID or an administrator prompt on macOS and polkit on Linux.</p>
         <div class="card-grid">
         <article class="card">
-          <span class="card-tag">root LaunchDaemon · ~1.0 MB</span>
+          <span class="card-tag">Privileged daemon</span>
           <h3><code>throne-sentineld</code></h3>
-          <p>Maintains com.apple/001.throne-sentinel-fallback behind Throne&#x27;s native 000.throne-guard.* anchor and holds its own pfctl -E reference token. Tracks active physical WAN interfaces (Wi-Fi, USB-C, Thunderbolt Ethernet), runs timed captive-portal bypasses with automatic re-arm, and enforces root-only 0600 Unix socket access with getpeereid checks.</p>
+          <p>Maintains a PF fallback anchor on macOS and a dedicated nftables table with an output drop policy on Linux. Tracks the active physical WAN interface, re-arms after timed bypasses, and checks peer credentials on the root-only Unix socket.</p>
         </article>
         <article class="card">
-          <span class="card-tag">CLI and updater · ~2.9 MB</span>
+          <span class="card-tag">CLI and updater</span>
           <h3><code>throne-sentinel</code></h3>
           <p>Speaks Throne API v1 directly over encrypted localhost TCP (HMAC-SHA256 + ChaCha20-Poly1305) with no thronectl dependency. Runs non-disruptive Anti-TSPU deep tests (latency, exit IP, throughput with Fake-Green stall detection), switches cleanly between GUI and headless modes, and upgrades Throne with SHA-256 checks, contract verification, and automatic .prev rollback.</p>
         </article>
         <article class="card">
-          <span class="card-tag">Unprivileged UI · ~3.3 MB</span>
+          <span class="card-tag">Unprivileged UI</span>
           <h3><code>throne-sentinel-tray</code></h3>
-          <p>Native macOS menu-bar controller plus an embedded Battle-Card dashboard bound strictly to 127.0.0.1:9097. Protects every API call with a per-session fragment token, constant-time header checks, Host/Origin validation, strict CSP, and pure DOM rendering with zero innerHTML.</p>
+          <p>Runs in the macOS menu bar or Linux system tray and serves the Battle-Card on 127.0.0.1:9097. Both views use the same action states and labels. The dashboard checks a per-session token, Host, and Origin, and enforces a strict CSP.</p>
         </article>
         </div>
       </section>
 
       <section id="install">
-        <h2>Install on macOS</h2>
-        <p class="section-intro">Requires macOS (Apple Silicon or Intel) and an existing Throne setup with local API enabled on 127.0.0.1:9095. Linux and Windows are not supported for live firewall enforcement yet.</p>
+        <h2>Install on macOS or Linux</h2>
+        <p class="section-intro">Use Homebrew on macOS or the .deb package on Debian and Ubuntu. Enable the Throne API on 127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path before starting the service.</p>
         <div class="panel">
-          <div class="tablist" role="tablist" aria-label="Install on macOS">
-          <button type="button" class="tab-btn" role="tab" id="tab-homebrew" aria-controls="panel-homebrew" aria-selected="true" tabindex="0">Homebrew tap</button>
-          <button type="button" class="tab-btn" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false" tabindex="-1">GitHub Releases</button>
-          <button type="button" class="tab-btn" role="tab" id="tab-source" aria-controls="panel-source" aria-selected="false" tabindex="-1">Build from source</button>
+          <div class="tablist" role="tablist" aria-label="Install on macOS or Linux">
+          <button type="button" class="tab-btn" role="tab" id="tab-homebrew" aria-controls="panel-homebrew" aria-selected="true" tabindex="0">Homebrew (macOS)</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-deb" aria-controls="panel-deb" aria-selected="false" tabindex="-1">Debian / Ubuntu (.deb)</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false" tabindex="-1">Standalone (macOS)</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-source" aria-controls="panel-source" aria-selected="false" tabindex="-1">Build from source (macOS)</button>
           </div>
         <div class="tab-panel" role="tabpanel" id="panel-homebrew" aria-labelledby="tab-homebrew">
           <div class="code-block">
             <div class="code-bar">
-              <span>Homebrew tap</span>
+              <span>Homebrew (macOS)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-homebrew">Copy</button>
             </div>
             <pre><code id="code-install-homebrew">brew tap websanya/tap
@@ -308,25 +310,42 @@ brew install throne-sentinel
 sudo throne-sentinel install --with-headless
 sudo throne-sentinel verify</code></pre>
           </div>
-          <p class="section-intro">Homebrew builds include the packaged feature, so throne-sentinel self-update delegates to brew upgrade instead of overwriting Cellar files.</p>
+          <p class="section-intro">Use brew upgrade websanya/tap/throne-sentinel to update the Homebrew package.</p>
+        </div>
+        <div class="tab-panel" role="tabpanel" id="panel-deb" aria-labelledby="tab-deb" hidden>
+          <div class="code-block">
+            <div class="code-bar">
+              <span>Debian / Ubuntu (.deb)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-deb">Copy</button>
+            </div>
+            <pre><code id="code-install-deb">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel_0.3.0_amd64.deb &amp;&amp;
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt &amp;&amp;
+deb_checksum=$(awk &#x27;$2 == &quot;throne-sentinel_0.3.0_amd64.deb&quot;&#x27; SHA256SUMS.txt) &amp;&amp;
+[ -n &quot;$deb_checksum&quot; ] &amp;&amp; printf &#x27;%s\n&#x27; &quot;$deb_checksum&quot; | sha256sum -c - &amp;&amp;
+sudo apt install ./throne-sentinel_0.3.0_amd64.deb &amp;&amp;
+sudoedit /etc/throne-sentinel/config.toml &amp;&amp;
+sudo systemctl enable --now throne-sentineld.service &amp;&amp;
+throne-sentinel verify</code></pre>
+          </div>
+          <p class="section-intro">The example uses amd64. On ARM, use the arm64 package. On a fresh install, start the service after editing the config.</p>
         </div>
         <div class="tab-panel" role="tabpanel" id="panel-releases" aria-labelledby="tab-releases" hidden>
           <div class="code-block">
             <div class="code-bar">
-              <span>GitHub Releases</span>
+              <span>Standalone (macOS)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-releases">Copy</button>
             </div>
-            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/SHA256SUMS.txt
+            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*</code></pre>
           </div>
-          <p class="section-intro">Standalone archives are not signed with an Apple Developer ID yet; clear quarantine once after browser download.</p>
+          <p class="section-intro">After a browser download, verify the archive checksum before clearing the macOS quarantine attribute.</p>
         </div>
         <div class="tab-panel" role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden>
           <div class="code-block">
             <div class="code-bar">
-              <span>Build from source</span>
+              <span>Build from source (macOS)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-source">Copy</button>
             </div>
             <pre><code id="code-install-source">cargo build --release --workspace --locked
@@ -334,7 +353,7 @@ xattr -dr com.apple.quarantine ./throne-sentinel*</code></pre>
 launchctl bootstrap &quot;gui/$(id -u)&quot; ~/Library/LaunchAgents/local.throne-sentinel.tray.plist
 sudo ~/.local/bin/throne-sentinel install --with-headless</code></pre>
           </div>
-          <p class="section-intro">Requires Rust 1.85+ (edition 2024). Logs go to /var/log/throne-sentinel/ and ~/Library/Logs/ThroneSentinel/.</p>
+          <p class="section-intro">Requires Rust 1.90 or later. Logs go to /var/log/throne-sentinel/ and ~/Library/Logs/ThroneSentinel/.</p>
         </div>
         </div>
       </section>
@@ -347,19 +366,19 @@ sudo ~/.local/bin/throne-sentinel install --with-headless</code></pre>
             <span>CLI</span>
             <button type="button" class="copy-btn" data-copy-target="code-cli">Copy</button>
           </div>
-          <pre><code id="code-cli">throne-sentinel status                 # Throne, active WAN, PF guard, and egress IP
+          <pre><code id="code-cli">throne-sentinel status                 # Throne, active WAN, firewall guard, and egress IP
 throne-sentinel connect best --group 1 # Connect lowest-latency profile in group
 throne-sentinel test --kind deep       # Non-disruptive Anti-TSPU check (ping + IP + speed)
 throne-sentinel bypass 5               # Timed 5m DIRECT bypass with auto fail-closed re-arm
-throne-sentinel mode gui               # Zero-leak switch back to desktop Throne.app
-sudo throne-sentinel stop              # Unload both daemons and flush PF (0 services)
-sudo throne-sentinel uninstall         # Clean removal of daemons, agent, bundle, and PF</code></pre>
+throne-sentinel mode gui               # Switch back to desktop Throne
+sudo throne-sentinel stop              # Stop services and remove fallback rules
+sudo throne-sentinel uninstall         # Remove a standalone install</code></pre>
         </div>
       </section>
 
       <section id="coexistence">
         <h2>Corporate VPN coexistence and layered config</h2>
-        <p class="section-intro">System settings live in /Library/Application Support/Throne Sentinel/config.toml. Unprivileged CLI and tray runs deep-merge ~/.config/throne-sentinel/config.toml on top for preferences like default_group and egress_endpoints. Root throne-sentineld never reads user overlays.</p>
+        <p class="section-intro">System settings live in /Library/Application Support/Throne Sentinel/config.toml on macOS and /etc/throne-sentinel/config.toml on Linux. Unprivileged CLI and tray runs deep-merge ~/.config/throne-sentinel/config.toml on top for preferences like default_group and egress_endpoints. Root throne-sentineld never reads user overlays.</p>
         <div class="code-block">
           <div class="code-bar">
             <span>config.toml</span>
@@ -380,7 +399,7 @@ allow_cidrs = [&quot;10.20.0.0/16&quot;]
 allow_interfaces = [&quot;wg0&quot;]
 dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh&quot;</code></pre>
         </div>
-        <p class="section-intro">External coexistence files and hooks must be regular non-symlink files owned by root:wheel with no group or world write bits, run without a shell under a 3-second timeout and 64 KiB stdout cap, and pass pfctl -nv validation before loading.</p>
+        <p class="section-intro">The example uses a macOS hook path. Coexistence files and hooks must be regular, root-owned files with no group or world write bits. Hooks run without a shell, with a 3-second timeout and 64 KiB output cap. The daemon checks the rules with pfctl on macOS or nft on Linux.</p>
       </section>
 
       <section id="roadmap">
@@ -403,12 +422,12 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
             <tr>
               <th scope="row"><code>v0.2.0</code></th>
               <td>macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives</td>
-              <td>Current</td>
+              <td>Released</td>
             </tr>
             <tr>
               <th scope="row"><code>v0.3.0</code></th>
-              <td>Linux: nftables inet table throne_sentinel, systemd units, polkit elevation, .deb and .rpm packages</td>
-              <td>Planned</td>
+              <td>Linux: nftables table inet throne_sentinel, systemd, polkit, .deb packages, RPM spec. Updated tray and Battle-Card controls.</td>
+              <td>Current</td>
             </tr>
             <tr>
               <th scope="row"><code>v0.4.0</code></th>
@@ -431,7 +450,7 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
           <ul class="plain-list">
           <li>No automatic VPN profile failover. Profile switching is always manual from the CLI, menu bar, or Battle-Card UI so traffic never silently jumps to another jurisdiction.</li>
           <li>No writes to Throne&#x27;s profile database or routing rules. Sentinel treats Throne as the source of truth and communicates only over Throne API v1.</li>
-          <li>No unauthenticated control channel. Bypass, lock, mode switch, stop/start, uninstall, and binary upgrades require root or macOS admin confirmation.</li>
+          <li>Bypass, lock, mode switch, stop/start, uninstall, and binary upgrades require administrator privileges.</li>
           </ul>
         </div>
       </section>
@@ -449,11 +468,11 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
         </details>
         <details>
           <summary>Can I switch back to the normal desktop Throne.app window?</summary>
-          <p>Yes. Run throne-sentinel mode gui (or click Switch to Throne GUI in the menu bar). Sentinel stops the headless LaunchDaemon while keeping the PF fallback anchor armed, launches desktop Throne.app under your user session, and resumes your active profile without a leak window.</p>
+          <p>Yes. Run throne-sentinel mode gui or choose Switch Throne to GUI in the menu bar. Sentinel stops the headless LaunchDaemon, keeps the PF fallback anchor armed, and opens Throne.app in your session.</p>
         </details>
         <details>
           <summary>How do I disable everything and get normal direct internet back?</summary>
-          <p>Run sudo throne-sentinel stop to unload both daemons and flush PF anchors (zero background services), or sudo throne-sentinel unlock-direct to stay installed in indefinite direct mode. To remove every daemon, LaunchAgent, app bundle, and PF anchor cleanly, run sudo throne-sentinel uninstall.</p>
+          <p>Run sudo throne-sentinel stop to stop services and remove the fallback firewall rules. Run sudo throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation.</p>
         </details>
         </div>
       </section>
@@ -466,6 +485,7 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
       <div class="footer-links">
           <a href="https://github.com/websanya/throne-sentinel">GitHub</a>
           <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+          <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/linux-nftables.md">Linux setup</a>
           <a href="https://github.com/websanya/throne-sentinel/blob/main/SECURITY.md">Security</a>
           <a href="llms.txt">llms.txt</a>
           <a href="index.md">Markdown</a>

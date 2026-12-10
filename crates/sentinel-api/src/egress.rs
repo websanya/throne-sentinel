@@ -24,16 +24,17 @@ pub struct EgressResult {
 /// Resolves the live Throne mixed/HTTP inbound proxy address from `/v1/status` when active,
 /// falling back to the configured `throne.proxy_addr`.
 pub fn effective_proxy_addr(cfg: &SentinelConfig, status: Option<&ThroneStatus>) -> String {
-    if let Some(st) = status {
-        if st.inbound.enabled && st.inbound.port > 0 {
-            let raw_host = st.inbound.address.trim();
-            let host = match raw_host {
-                "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1".to_string(),
-                h if h.contains(':') && !h.starts_with('[') => format!("[{h}]"),
-                h => h.to_string(),
-            };
-            return format!("{host}:{}", st.inbound.port);
-        }
+    if let Some(st) = status
+        && st.inbound.enabled
+        && st.inbound.port > 0
+    {
+        let raw_host = st.inbound.address.trim();
+        let host = match raw_host {
+            "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1".to_string(),
+            h if h.contains(':') && !h.starts_with('[') => format!("[{h}]"),
+            h => h.to_string(),
+        };
+        return format!("{host}:{}", st.inbound.port);
     }
     cfg.throne.proxy_addr.clone()
 }
@@ -60,12 +61,12 @@ pub fn has_default_route() -> bool {
             ["-4", "route", "show", "default"].as_slice(),
             ["-6", "route", "show", "default"].as_slice(),
         ] {
-            if let Ok(out) = Command::new(ip_bin).args(args).output() {
-                if out.status.success() {
-                    any_checked = true;
-                    if !out.stdout.is_empty() {
-                        return true;
-                    }
+            if let Ok(out) = Command::new(ip_bin).args(args).output()
+                && out.status.success()
+            {
+                any_checked = true;
+                if !out.stdout.is_empty() {
+                    return true;
                 }
             }
         }
@@ -107,26 +108,25 @@ pub(crate) fn parse_egress_body(body: &str) -> Option<(String, Option<String>, O
     }
 
     // 2. JSON fallback format (`{"ip":"..."}` e.g. api.ipify.org?format=json or ifconfig.co/json)
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
-        if let Some(ip_str) = val
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(ip_str) = val
             .get("ip")
             .and_then(|v| v.as_str())
             .and_then(parse_valid_ip)
-        {
-            let loc_val = val
-                .get("loc")
-                .or_else(|| val.get("country_iso"))
-                .or_else(|| val.get("country"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            let colo_val = val
-                .get("colo")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            return Some((ip_str, loc_val, colo_val));
-        }
+    {
+        let loc_val = val
+            .get("loc")
+            .or_else(|| val.get("country_iso"))
+            .or_else(|| val.get("country"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let colo_val = val
+            .get("colo")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        return Some((ip_str, loc_val, colo_val));
     }
 
     None
@@ -138,16 +138,16 @@ fn build_egress_agent(proxy_addr: Option<&str>) -> ureq::Agent {
         .timeout_recv_body(Some(Duration::from_secs(4)))
         .timeout_global(Some(Duration::from_secs(5)));
 
-    if let Some(addr) = proxy_addr {
-        if !addr.trim().is_empty() {
-            let proxy_url = if addr.contains("://") {
-                addr.to_string()
-            } else {
-                format!("http://{addr}")
-            };
-            if let Ok(p) = ureq::Proxy::new(&proxy_url) {
-                cfg = cfg.proxy(Some(p));
-            }
+    if let Some(addr) = proxy_addr
+        && !addr.trim().is_empty()
+    {
+        let proxy_url = if addr.contains("://") {
+            addr.to_string()
+        } else {
+            format!("http://{addr}")
+        };
+        if let Ok(p) = ureq::Proxy::new(&proxy_url) {
+            cfg = cfg.proxy(Some(p));
         }
     }
 

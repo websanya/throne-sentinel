@@ -38,12 +38,11 @@ fn accept_physical_iface(raw: &str) -> Option<String> {
 pub fn parse_scutil_primary_interface(stdout: &str) -> Option<String> {
     for line in stdout.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("PrimaryInterface") {
-            if let Some((_, val)) = rest.split_once(':') {
-                if let Some(iface) = accept_physical_iface(val) {
-                    return Some(iface);
-                }
-            }
+        if let Some(rest) = trimmed.strip_prefix("PrimaryInterface")
+            && let Some((_, val)) = rest.split_once(':')
+            && let Some(iface) = accept_physical_iface(val)
+        {
+            return Some(iface);
         }
     }
     None
@@ -68,10 +67,10 @@ pub fn parse_scutil_nwi_interface(stdout: &str) -> Option<String> {
 pub fn parse_route_default_interface(stdout: &str) -> Option<String> {
     for line in stdout.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("interface:") {
-            if let Some(iface) = accept_physical_iface(rest) {
-                return Some(iface);
-            }
+        if let Some(rest) = trimmed.strip_prefix("interface:")
+            && let Some(iface) = accept_physical_iface(rest)
+        {
+            return Some(iface);
         }
     }
     None
@@ -81,12 +80,11 @@ pub fn parse_route_default_interface(stdout: &str) -> Option<String> {
 pub fn parse_netstat_default_interface(stdout: &str) -> Option<String> {
     for line in stdout.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.first().copied() == Some("default") {
-            if let Some(netif) = cols.get(3) {
-                if let Some(iface) = accept_physical_iface(netif) {
-                    return Some(iface);
-                }
-            }
+        if cols.first().copied() == Some("default")
+            && let Some(netif) = cols.get(3)
+            && let Some(iface) = accept_physical_iface(netif)
+        {
+            return Some(iface);
         }
     }
     None
@@ -115,44 +113,42 @@ fn run_scutil_query(script: &str) -> Option<String> {
 pub fn detect_primary_wan_interface() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
-        if let Some(out) = run_scutil_query("show State:/Network/Global/IPv4\n") {
-            if let Some(iface) = parse_scutil_primary_interface(&out) {
-                return Some(iface);
-            }
+        if let Some(out) = run_scutil_query("show State:/Network/Global/IPv4\n")
+            && let Some(iface) = parse_scutil_primary_interface(&out)
+        {
+            return Some(iface);
         }
-        if let Some(out) = run_scutil_query("show State:/Network/Global/IPv6\n") {
-            if let Some(iface) = parse_scutil_primary_interface(&out) {
-                return Some(iface);
-            }
+        if let Some(out) = run_scutil_query("show State:/Network/Global/IPv6\n")
+            && let Some(iface) = parse_scutil_primary_interface(&out)
+        {
+            return Some(iface);
         }
-        if let Ok(out) = Command::new("/usr/sbin/scutil").arg("--nwi").output() {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(iface) = parse_scutil_nwi_interface(&text) {
-                    return Some(iface);
-                }
+        if let Ok(out) = Command::new("/usr/sbin/scutil").arg("--nwi").output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(iface) = parse_scutil_nwi_interface(&text) {
+                return Some(iface);
             }
         }
         if let Ok(out) = Command::new("/sbin/route")
             .args(["-n", "get", "default"])
             .output()
+            && out.status.success()
         {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(iface) = parse_route_default_interface(&text) {
-                    return Some(iface);
-                }
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(iface) = parse_route_default_interface(&text) {
+                return Some(iface);
             }
         }
         if let Ok(out) = Command::new("/usr/sbin/netstat")
             .args(["-rn", "-f", "inet"])
             .output()
+            && out.status.success()
         {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(iface) = parse_netstat_default_interface(&text) {
-                    return Some(iface);
-                }
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(iface) = parse_netstat_default_interface(&text) {
+                return Some(iface);
             }
         }
         None
@@ -282,10 +278,10 @@ impl MacosPfBackend {
         let mut child = cmd
             .spawn()
             .with_context(|| format!("spawn /sbin/pfctl {:?}", args))?;
-        if let Some(data) = stdin_data {
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin.write_all(data.as_bytes())?;
-            }
+        if let Some(data) = stdin_data
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            stdin.write_all(data.as_bytes())?;
         }
         let output = child.wait_with_output()?;
         if !output.status.success() {
@@ -390,12 +386,11 @@ impl MacosPfBackend {
         let anchors = Self::run_pfctl(&["-a", "com.apple", "-s", "Anchors"], None).ok()?;
         for line in anchors.lines() {
             let name = line.trim();
-            if name.starts_with("com.apple/000.throne-guard.") {
-                if let Ok(rules) = Self::run_pfctl(&["-a", name, "-s", "rules"], None) {
-                    if !rules.trim().is_empty() {
-                        return Some(true);
-                    }
-                }
+            if name.starts_with("com.apple/000.throne-guard.")
+                && let Ok(rules) = Self::run_pfctl(&["-a", name, "-s", "rules"], None)
+                && !rules.trim().is_empty()
+            {
+                return Some(true);
             }
         }
         Some(false)
@@ -440,15 +435,15 @@ impl MacosPfBackend {
         }
 
         let actual = Self::current_anchor_rules(COEXISTENCE_ANCHOR).unwrap_or_default();
-        if actual != self.last_normalized_coexistence {
-            if let Err(e) = Self::run_pfctl(
+        if actual != self.last_normalized_coexistence
+            && let Err(e) = Self::run_pfctl(
                 &["-o", "none", "-a", COEXISTENCE_ANCHOR, "-f", "-"],
                 Some(&rules),
-            ) {
-                eprintln!("[sentineld] failed to load coexistence anchor: {e}");
-                self.flush_coexistence_anchor();
-                return (false, 0);
-            }
+            )
+        {
+            eprintln!("[sentineld] failed to load coexistence anchor: {e}");
+            self.flush_coexistence_anchor();
+            return (false, 0);
         }
 
         let rule_count = self

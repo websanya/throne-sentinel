@@ -180,24 +180,23 @@ pub fn detect_primary_wan_interface() -> Option<String> {
             ["-4", "route", "show", "default"].as_slice(),
             ["-6", "route", "show", "default"].as_slice(),
         ] {
-            if let Ok(out) = Command::new(ip_bin).args(args).output() {
-                if out.status.success() {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    if let Some(iface) = parse_ip_route_default_interface(&text) {
-                        return Some(iface);
-                    }
+            if let Ok(out) = Command::new(ip_bin).args(args).output()
+                && out.status.success()
+            {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(iface) = parse_ip_route_default_interface(&text) {
+                    return Some(iface);
                 }
             }
         }
         if let Ok(out) = Command::new(ip_bin)
             .args(["-o", "link", "show", "up"])
             .output()
+            && out.status.success()
         {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(iface) = parse_ip_link_physical_interface(&text) {
-                    return Some(iface);
-                }
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(iface) = parse_ip_link_physical_interface(&text) {
+                return Some(iface);
             }
         }
         None
@@ -419,10 +418,10 @@ impl LinuxNftBackend {
         let mut child = cmd
             .spawn()
             .with_context(|| format!("spawn {nft} {:?}", args))?;
-        if let Some(data) = stdin_data {
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin.write_all(data.as_bytes())?;
-            }
+        if let Some(data) = stdin_data
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            stdin.write_all(data.as_bytes())?;
         }
         let output = child.wait_with_output()?;
         if !output.status.success() {
@@ -454,10 +453,10 @@ impl LinuxNftBackend {
         let tables_out = Self::run_nft(&["list", "tables"], None).ok()?;
         let native_tables = parse_native_guard_tables(&tables_out);
         for (family, name) in native_tables {
-            if let Ok(rules) = Self::run_nft(&["list", "table", &family, &name], None) {
-                if rules.contains("chain ") {
-                    return Some(true);
-                }
+            if let Ok(rules) = Self::run_nft(&["list", "table", &family, &name], None)
+                && rules.contains("chain ")
+            {
+                return Some(true);
             }
         }
         Some(false)
@@ -525,19 +524,19 @@ impl FirewallBackend for LinuxNftBackend {
 
         // Preflight syntax check; if coexistence rules caused a syntax error, fall back to core
         // fail-closed rules without coexistence rather than dropping protection.
-        if desired != self.last_rules_text {
-            if let Err(e) = Self::run_nft(&["-c", "-f", "-"], Some(&desired)) {
-                if !coex_stmts.is_empty() {
-                    eprintln!(
-                        "[sentineld] invalid coexistence nftables rules (falling back to core guard): {e}"
-                    );
-                    coex_stmts.clear();
-                    coex_active = false;
-                    desired = self.render_rules_for_iface(cfg, &active_iface, false, &[]);
-                    Self::run_nft(&["-c", "-f", "-"], Some(&desired))?;
-                } else {
-                    return Err(e);
-                }
+        if desired != self.last_rules_text
+            && let Err(e) = Self::run_nft(&["-c", "-f", "-"], Some(&desired))
+        {
+            if !coex_stmts.is_empty() {
+                eprintln!(
+                    "[sentineld] invalid coexistence nftables rules (falling back to core guard): {e}"
+                );
+                coex_stmts.clear();
+                coex_active = false;
+                desired = self.render_rules_for_iface(cfg, &active_iface, false, &[]);
+                Self::run_nft(&["-c", "-f", "-"], Some(&desired))?;
+            } else {
+                return Err(e);
             }
         }
 

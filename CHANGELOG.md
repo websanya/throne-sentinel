@@ -4,15 +4,24 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-10
+
+Linux gains a fail-closed firewall and packaged installs, and the tray and Battle-Card now share action states and labels.
 
 ### Added
 
-- Linux `nftables` fallback guard backend (`table inet throne_sentinel` with `policy drop`, atomic `add table` + `flush table` reloads, `nft -c -f` preflight validation, and zero mutation of foreign UFW, Docker, or firewalld tables).
+- Linux `nftables` fallback guard in `table inet throne_sentinel`. The output chain keeps `policy drop` after `flush chain`, and the daemon recreates a missing table on its next reconcile tick. Ruleset changes use `nft -c -f` preflight validation and atomic `add table` + `flush table` reloads. UFW, Docker, and firewalld keep their own tables.
 - Dynamic Linux WAN interface tracking (`firewall.interface = "auto"`) via `ip -4/-6 route show default` and `ip -o link show up` fallback, ignoring virtual/tunnel/container interfaces and retaining the last valid WAN interface across brief offline gaps.
 - Linux `systemd` service lifecycle (`install [--with-headless]`, `rollback`, `unlock-direct`, `mode gui|headless`, `stop`, `start`, `uninstall [--purge-config]`), hardened `throne-sentineld.service` and `throne-headless.service` units, and Polkit (`pkexec`) desktop privilege elevation policy.
+- Linux configuration template `packaging/linux/config.linux.toml` with the Throne path set to `/opt/Throne`.
 - Linux `update-throne` compatibility contract verification with `.prev` auto-rollback, Linux `self-update` daemon ping health check, and `notify-send` tray notifications.
-- Linux `.deb` package builder (`packaging/linux/build-deb.sh`), RPM spec (`packaging/linux/throne-sentinel.spec`), real `nft -c -f` CI validation on `ubuntu-24.04`, Linux `amd64`/`arm64` release artifacts, and bilingual `docs/linux-nftables.md` / `docs/linux-nftables.ru.md` guide.
+- Linux `.deb` package builder (`packaging/linux/build-deb.sh`), RPM spec (`packaging/linux/throne-sentinel.spec`), real `nft -c -f` CI validation on `ubuntu-24.04`, Linux `amd64`/`arm64` release artifacts, and a Linux setup guide in [English](docs/linux-nftables.md) and [Russian](docs/linux-nftables.ru.md).
+
+### Changed
+
+- The tray menu has nine groups with separators. The menu and Battle-Card use the shared `UiControls` state matrix, paired action labels, and consistent `· Touch ID` or `· Admin` suffixes. Actions that are already active or would have no effect are disabled.
+- The tray opens the Battle-Card with `open::that_detached`, copies diagnostics with `wl-copy` on Wayland when available, and forwards `--config` to CLI actions.
+- The minimum Rust version is 1.90, as required by `tray-icon` and `muda`.
 
 ## [0.2.0] - 2026-12-09
 

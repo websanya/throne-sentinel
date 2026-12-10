@@ -10,9 +10,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.90"
 license = "MIT"
 repository = "https://github.com/websanya/throne-sentinel"
 
@@ -40,9 +40,9 @@ tray-icon = "0.26"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-sentinel-core = { version = "0.2.0", path = "crates/sentinel-core" }
-sentinel-api = { version = "0.2.0", path = "crates/sentinel-api" }
-sentinel-fw = { version = "0.2.0", path = "crates/sentinel-fw" }
+sentinel-core = { version = "0.3.0", path = "crates/sentinel-core" }
+sentinel-api = { version = "0.3.0", path = "crates/sentinel-api" }
+sentinel-fw = { version = "0.3.0", path = "crates/sentinel-fw" }
 
 [profile.release]
 lto = true

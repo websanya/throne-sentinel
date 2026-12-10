@@ -20,8 +20,8 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.2.0"
-RELEASE_DATE = "2026-12-09"
+RELEASE_VERSION = "0.3.0"
+RELEASE_DATE = "2026-12-10"
 DATE_PUBLISHED = "2026-12-09"
 
 HUB_ORIGIN = "https://websanya.github.io/"
@@ -31,7 +31,19 @@ RU_URL = "https://websanya.github.io/throne-sentinel/ru/"
 REPO_URL = "https://github.com/websanya/throne-sentinel"
 TAP_URL = "https://github.com/websanya/homebrew-tap"
 RELEASE_TAG_URL = f"{REPO_URL}/releases/tag/v{RELEASE_VERSION}"
-DOWNLOAD_ARM64_URL = f"{REPO_URL}/releases/download/v{RELEASE_VERSION}/throne-sentinel-v{RELEASE_VERSION}-macos-arm64.zip"
+RELEASE_DOWNLOAD_URL = f"{REPO_URL}/releases/download/v{RELEASE_VERSION}"
+DOWNLOAD_ARM64_URL = f"{RELEASE_DOWNLOAD_URL}/throne-sentinel-v{RELEASE_VERSION}-macos-arm64.zip"
+DEB_AMD64 = f"throne-sentinel_{RELEASE_VERSION}_amd64.deb"
+DEB_INSTALL = (
+    f"curl -fLO {RELEASE_DOWNLOAD_URL}/{DEB_AMD64} &&\n"
+    f"curl -fLO {RELEASE_DOWNLOAD_URL}/SHA256SUMS.txt &&\n"
+    f"deb_checksum=$(awk '$2 == \"{DEB_AMD64}\"' SHA256SUMS.txt) &&\n"
+    "[ -n \"$deb_checksum\" ] && printf '%s\\n' \"$deb_checksum\" | sha256sum -c - &&\n"
+    f"sudo apt install ./{DEB_AMD64} &&\n"
+    "sudoedit /etc/throne-sentinel/config.toml &&\n"
+    "sudo systemctl enable --now throne-sentineld.service &&\n"
+    "throne-sentinel verify"
+)
 
 PERSON_ID = "https://websanya.ru/#/schema/person/d2396e7429f1981ab0b746873ae3a117"
 EXTERNAL_PROFILES = [
@@ -93,10 +105,10 @@ COPY = {
         "lang": "en",
         "locale": "en_US",
         "locale_alt": "ru_RU",
-        "title": "throne-sentinel: fail-closed PF guard for Throne headless",
+        "title": "throne-sentinel for Throne headless on macOS and Linux",
         "description": (
-            "Fail-closed macOS PF firewall guard, menu-bar controller, CLI, and verified "
-            "updater for Throne headless, written in Rust without Electron."
+            "Fail-closed firewall for Throne headless on macOS and Linux (PF and nftables). "
+            "Ships with a tray, local Battle-Card, CLI, and a SHA-256 verified updater."
         ),
         "og_alt": "throne-sentinel macOS fail-closed PF guard and CLI status preview",
         "hero_img_alt": "Privilege separation and macOS Packet Filter anchor stack for throne-sentinel",
@@ -112,39 +124,38 @@ COPY = {
             ("Roadmap", "#roadmap"),
             ("FAQ", "#faq"),
         ],
-        "eyebrow": f"Rust · macOS PF · v{RELEASE_VERSION} · MIT",
+        "eyebrow": f"macOS · Linux · v{RELEASE_VERSION}",
         "h1": "Fail-closed guard and controller for Throne headless",
         "lead": (
-            "When Throne runs without a desktop window, a crash or late boot can leak packets outside "
-            "the tunnel. throne-sentinel keeps a root macOS PF fallback anchor armed, tracks Wi-Fi and "
-            "Ethernet WAN switches dynamically, and gives you a small Rust menu bar, localhost Battle-Card UI, "
-            "and verified updater. Tested live on Apple Silicon against Throne 1.4.6."
+            "If Throne crashes, traffic can escape the tunnel. throne-sentinel keeps a fallback firewall armed "
+            "through PF on macOS or nftables on Linux and tracks the active WAN interface. "
+            "Use the tray or local Battle-Card to check the guard and switch profiles."
         ),
         "pills": [
-            "3 Rust binaries (~7.2 MB total)",
+            "3 Rust binaries",
             "Zero Electron",
-            "Auto WAN PF guard",
+            "Automatic WAN tracking",
             "No auto profile failover",
         ],
-        "cta_install": "Install on macOS",
+        "cta_install": "Install",
         "cta_github": "GitHub repository",
         "cta_arch": "Architecture docs",
         "sec_components_title": "Three small binaries, clear privilege boundary",
         "sec_components_intro": (
             "Daily tunnel controls stay unprivileged. Only the firewall daemon holds root, and every "
-            "bypass, mode switch, or upgrade goes through explicit Touch ID or admin confirmation."
+            "bypass, mode switch, or upgrade requires elevation. On the desktop, the CLI uses Touch ID "
+            "or an administrator prompt on macOS and polkit on Linux."
         ),
         "components": [
             (
-                "root LaunchDaemon · ~1.0 MB",
+                "Privileged daemon",
                 "throne-sentineld",
-                "Maintains com.apple/001.throne-sentinel-fallback behind Throne's native 000.throne-guard.* "
-                "anchor and holds its own pfctl -E reference token. Tracks active physical WAN interfaces "
-                "(Wi-Fi, USB-C, Thunderbolt Ethernet), runs timed captive-portal bypasses with automatic "
-                "re-arm, and enforces root-only 0600 Unix socket access with getpeereid checks.",
+                "Maintains a PF fallback anchor on macOS and a dedicated nftables table with an output "
+                "drop policy on Linux. Tracks the active physical WAN interface, re-arms after timed bypasses, "
+                "and checks peer credentials on the root-only Unix socket.",
             ),
             (
-                "CLI and updater · ~2.9 MB",
+                "CLI and updater",
                 "throne-sentinel",
                 "Speaks Throne API v1 directly over encrypted localhost TCP (HMAC-SHA256 + ChaCha20-Poly1305) "
                 "with no thronectl dependency. Runs non-disruptive Anti-TSPU deep tests (latency, exit IP, "
@@ -152,39 +163,46 @@ COPY = {
                 "and upgrades Throne with SHA-256 checks, contract verification, and automatic .prev rollback.",
             ),
             (
-                "Unprivileged UI · ~3.3 MB",
+                "Unprivileged UI",
                 "throne-sentinel-tray",
-                "Native macOS menu-bar controller plus an embedded Battle-Card dashboard bound strictly to "
-                "127.0.0.1:9097. Protects every API call with a per-session fragment token, constant-time header "
-                "checks, Host/Origin validation, strict CSP, and pure DOM rendering with zero innerHTML.",
+                "Runs in the macOS menu bar or Linux system tray and serves the Battle-Card on 127.0.0.1:9097. "
+                "Both views use the same action states and labels. The dashboard checks a per-session token, "
+                "Host, and Origin, and enforces a strict CSP.",
             ),
         ],
-        "sec_install_title": "Install on macOS",
+        "sec_install_title": "Install on macOS or Linux",
         "sec_install_intro": (
-            "Requires macOS (Apple Silicon or Intel) and an existing Throne setup with local API enabled on "
-            "127.0.0.1:9095. Linux and Windows are not supported for live firewall enforcement yet."
+            "Use Homebrew on macOS or the .deb package on Debian and Ubuntu. Enable the Throne API on "
+            "127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path "
+            "before starting the service."
         ),
         "tabs": [
             (
                 "homebrew",
-                "Homebrew tap",
+                "Homebrew (macOS)",
                 "brew tap websanya/tap\nbrew install throne-sentinel\nsudo throne-sentinel install --with-headless\nsudo throne-sentinel verify",
-                "Homebrew builds include the packaged feature, so throne-sentinel self-update delegates to brew upgrade instead of overwriting Cellar files.",
+                "Use brew upgrade websanya/tap/throne-sentinel to update the Homebrew package.",
+            ),
+            (
+                "deb",
+                "Debian / Ubuntu (.deb)",
+                DEB_INSTALL,
+                "The example uses amd64. On ARM, use the arm64 package. On a fresh install, start the service after editing the config.",
             ),
             (
                 "releases",
-                "GitHub Releases",
+                "Standalone (macOS)",
                 f"curl -fLO {DOWNLOAD_ARM64_URL}\n"
-                f"curl -fLO {REPO_URL}/releases/download/v{RELEASE_VERSION}/SHA256SUMS.txt\n"
+                f"curl -fLO {RELEASE_DOWNLOAD_URL}/SHA256SUMS.txt\n"
                 f"shasum -a 256 -c SHA256SUMS.txt --ignore-missing\n"
                 f"xattr -dr com.apple.quarantine ./throne-sentinel*",
-                "Standalone archives are not signed with an Apple Developer ID yet; clear quarantine once after browser download.",
+                "After a browser download, verify the archive checksum before clearing the macOS quarantine attribute.",
             ),
             (
                 "source",
-                "Build from source",
+                "Build from source (macOS)",
                 "cargo build --release --workspace --locked\n./packaging/macos/build-bundle.sh\nlaunchctl bootstrap \"gui/$(id -u)\" ~/Library/LaunchAgents/local.throne-sentinel.tray.plist\nsudo ~/.local/bin/throne-sentinel install --with-headless",
-                "Requires Rust 1.85+ (edition 2024). Logs go to /var/log/throne-sentinel/ and ~/Library/Logs/ThroneSentinel/.",
+                "Requires Rust 1.90 or later. Logs go to /var/log/throne-sentinel/ and ~/Library/Logs/ThroneSentinel/.",
             ),
         ],
         "copy_label": "Copy",
@@ -194,17 +212,18 @@ COPY = {
             "whenever a captive portal or local network issue gets in the way."
         ),
         "cli_snippet": (
-            "throne-sentinel status                 # Throne, active WAN, PF guard, and egress IP\n"
+            "throne-sentinel status                 # Throne, active WAN, firewall guard, and egress IP\n"
             "throne-sentinel connect best --group 1 # Connect lowest-latency profile in group\n"
             "throne-sentinel test --kind deep       # Non-disruptive Anti-TSPU check (ping + IP + speed)\n"
             "throne-sentinel bypass 5               # Timed 5m DIRECT bypass with auto fail-closed re-arm\n"
-            "throne-sentinel mode gui               # Zero-leak switch back to desktop Throne.app\n"
-            "sudo throne-sentinel stop              # Unload both daemons and flush PF (0 services)\n"
-            "sudo throne-sentinel uninstall         # Clean removal of daemons, agent, bundle, and PF"
+            "throne-sentinel mode gui               # Switch back to desktop Throne\n"
+            "sudo throne-sentinel stop              # Stop services and remove fallback rules\n"
+            "sudo throne-sentinel uninstall         # Remove a standalone install"
         ),
         "sec_coex_title": "Corporate VPN coexistence and layered config",
         "sec_coex_intro": (
-            "System settings live in /Library/Application Support/Throne Sentinel/config.toml. "
+            "System settings live in /Library/Application Support/Throne Sentinel/config.toml on macOS "
+            "and /etc/throne-sentinel/config.toml on Linux. "
             "Unprivileged CLI and tray runs deep-merge ~/.config/throne-sentinel/config.toml on top "
             "for preferences like default_group and egress_endpoints. Root throne-sentineld never reads "
             "user overlays."
@@ -224,16 +243,16 @@ COPY = {
             "dynamic_rules_command = \"/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh\""
         ),
         "coex_note": (
-            "External coexistence files and hooks must be regular non-symlink files owned by root:wheel "
-            "with no group or world write bits, run without a shell under a 3-second timeout and 64 KiB "
-            "stdout cap, and pass pfctl -nv validation before loading."
+            "The example uses a macOS hook path. Coexistence files and hooks must be regular, root-owned "
+            "files with no group or world write bits. Hooks run without a shell, with a 3-second timeout "
+            "and 64 KiB output cap. The daemon checks the rules with pfctl on macOS or nft on Linux."
         ),
         "sec_roadmap_title": "Platform status and roadmap to v1.0.0",
         "roadmap_headers": ("Version", "Platform and scope", "Status"),
         "roadmap_rows": [
             ("v0.1.0", "macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI", "Released"),
-            ("v0.2.0", "macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives", "Current"),
-            ("v0.3.0", "Linux: nftables inet table throne_sentinel, systemd units, polkit elevation, .deb and .rpm packages", "Planned"),
+            ("v0.2.0", "macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives", "Released"),
+            ("v0.3.0", "Linux: nftables table inet throne_sentinel, systemd, polkit, .deb packages, RPM spec. Updated tray and Battle-Card controls.", "Current"),
             ("v0.4.0", "Windows: Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet and Scoop packages", "Planned"),
             ("v1.0.0", "Native gpui desktop window replacing the temporary localhost web UI, signed installers, full 3-OS parity", "Planned"),
         ],
@@ -241,7 +260,7 @@ COPY = {
         "nongoals": [
             "No automatic VPN profile failover. Profile switching is always manual from the CLI, menu bar, or Battle-Card UI so traffic never silently jumps to another jurisdiction.",
             "No writes to Throne's profile database or routing rules. Sentinel treats Throne as the source of truth and communicates only over Throne API v1.",
-            "No unauthenticated control channel. Bypass, lock, mode switch, stop/start, uninstall, and binary upgrades require root or macOS admin confirmation.",
+            "Bypass, lock, mode switch, stop/start, uninstall, and binary upgrades require administrator privileges.",
         ],
         "sec_faq_title": "Frequently asked questions",
         "faqs": [
@@ -255,11 +274,11 @@ COPY = {
             ),
             (
                 "Can I switch back to the normal desktop Throne.app window?",
-                "Yes. Run throne-sentinel mode gui (or click Switch to Throne GUI in the menu bar). Sentinel stops the headless LaunchDaemon while keeping the PF fallback anchor armed, launches desktop Throne.app under your user session, and resumes your active profile without a leak window.",
+                "Yes. Run throne-sentinel mode gui or choose Switch Throne to GUI in the menu bar. Sentinel stops the headless LaunchDaemon, keeps the PF fallback anchor armed, and opens Throne.app in your session.",
             ),
             (
                 "How do I disable everything and get normal direct internet back?",
-                "Run sudo throne-sentinel stop to unload both daemons and flush PF anchors (zero background services), or sudo throne-sentinel unlock-direct to stay installed in indefinite direct mode. To remove every daemon, LaunchAgent, app bundle, and PF anchor cleanly, run sudo throne-sentinel uninstall.",
+                "Run sudo throne-sentinel stop to stop services and remove the fallback firewall rules. Run sudo throne-sentinel unlock-direct to pause the guard indefinitely and keep the installation.",
             ),
         ],
         "theme_system": "Auto",
@@ -269,19 +288,21 @@ COPY = {
         "footer_links": [
             ("GitHub", REPO_URL),
             ("Architecture", f"{REPO_URL}/blob/main/docs/ARCHITECTURE.md"),
+            ("Linux setup", f"{REPO_URL}/blob/main/docs/linux-nftables.md"),
             ("Security", f"{REPO_URL}/blob/main/SECURITY.md"),
             ("llms.txt", "llms.txt"),
             ("Markdown", "index.md"),
             ("OSS Hub", HUB_ORIGIN),
             ("websanya.ru", "https://websanya.ru/"),
         ],
-        "sw_reqs": "macOS 13+ (Apple Silicon or Intel), Throne 1.4.6+ with local API enabled",
+        "sw_reqs": "macOS 13+ or Linux with nftables and systemd. Throne 1.4.6+ with the local API enabled.",
         "sw_features": [
             "Fail-closed macOS PF fallback guard daemon (com.apple/001.throne-sentinel-fallback)",
+            "Linux nftables fallback guard (table inet throne_sentinel), systemd, and polkit",
             "Dynamic physical WAN interface tracking (firewall.interface = auto)",
             "Native Rust Throne API v1 client (HMAC-SHA256 + ChaCha20-Poly1305)",
             "Anti-TSPU deep testing with Fake-Green stall detection",
-            "Menu-bar controller and loopback-only Battle-Card Web UI (127.0.0.1:9097)",
+            "macOS menu bar, Linux system tray, and loopback-only Battle-Card UI (127.0.0.1:9097)",
             "Fail-closed SHA-256 updater with Throne compatibility contract check and automatic rollback",
             "Corporate VPN coexistence via root-verified static and dynamic PF hooks",
         ],
@@ -290,10 +311,10 @@ COPY = {
         "lang": "ru",
         "locale": "ru_RU",
         "locale_alt": "en_US",
-        "title": "throne-sentinel: fail-closed PF-страж для Throne headless",
+        "title": "throne-sentinel для Throne headless на macOS и Linux",
         "description": (
-            "Fail-closed PF-страж для macOS, контроллер в меню-баре, CLI и апдейтер "
-            "с проверкой SHA-256 для Throne headless. Написан на Rust без Electron."
+            "Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). "
+            "В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256."
         ),
         "og_alt": "throne-sentinel: fail-closed PF-страж для macOS и вывод статуса CLI",
         "hero_img_alt": "Схема разделения привилегий и стека якорей macOS Packet Filter в throne-sentinel",
@@ -309,39 +330,37 @@ COPY = {
             ("План", "#roadmap"),
             ("Вопросы", "#faq"),
         ],
-        "eyebrow": f"Rust · macOS PF · v{RELEASE_VERSION} · MIT",
+        "eyebrow": f"macOS · Linux · v{RELEASE_VERSION}",
         "h1": "Fail-closed страж и контроллер для Throne headless",
         "lead": (
-            "Когда Throne работает без окна в режиме --headless, его падение или поздний старт после сна "
-            "могут выпустить трафик мимо туннеля. throne-sentinel держит отдельный root-якорь macOS PF, "
-            "сам отслеживает переключение между Wi-Fi и проводным Ethernet и дает легкий меню-бар на Rust, "
-            "локальный Battle-Card интерфейс и апдейтер с автооткатом. Проверено на Apple Silicon с Throne 1.4.6."
+            "При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила "
+            "в PF на macOS и в nftables на Linux и отслеживает активный WAN-интерфейс. "
+            "Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card."
         ),
         "pills": [
-            "3 бинарника на Rust (~7,2 МБ)",
+            "3 бинарника на Rust",
             "Без Electron",
-            "Auto WAN PF-страж",
+            "Автоопределение WAN",
             "Без автосмены профилей",
         ],
-        "cta_install": "Установить на macOS",
+        "cta_install": "Установить",
         "cta_github": "Репозиторий GitHub",
         "cta_arch": "Архитектура",
         "sec_components_title": "Три небольших бинарника и четкая граница привилегий",
         "sec_components_intro": (
-            "Повседневное управление туннелем работает без прав администратора. Права root есть только у "
-            "демона файрвола, а любой bypass, смена режима или обновление требуют подтверждения через Touch ID."
+            "Повседневное управление туннелем работает без прав администратора. Для bypass, смены режима "
+            "и обновления CLI запрашивает Touch ID или подтверждение администратора на macOS и использует polkit на Linux."
         ),
         "components": [
             (
-                "root LaunchDaemon · ~1,0 МБ",
+                "Привилегированный демон",
                 "throne-sentineld",
-                "Держит якорь com.apple/001.throne-sentinel-fallback за нативным 000.throne-guard.* от Throne "
-                "и собственный reference-токен pfctl -E. Отслеживает активный физический WAN (Wi-Fi, USB-C, "
-                "Thunderbolt Ethernet), выдает временный bypass для captive-порталов с автовозвратом и принимает "
-                "команды только по root-сокету 0600 с проверкой UID через getpeereid.",
+                "Держит резервный якорь PF на macOS и отдельную таблицу nftables с политикой drop "
+                "для исходящего трафика на Linux. Отслеживает активный WAN-интерфейс, возвращает защиту "
+                "после временного bypass и проверяет права клиента при подключении к root-сокету.",
             ),
             (
-                "CLI и апдейтер · ~2,9 МБ",
+                "CLI и обновления",
                 "throne-sentinel",
                 "Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) "
                 "без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением "
@@ -349,39 +368,46 @@ COPY = {
                 "проверкой контракта и автоматическим откатом .prev.",
             ),
             (
-                "Непривилегированный UI · ~3,3 МБ",
+                "Интерфейс без прав root",
                 "throne-sentinel-tray",
-                "Нативная иконка меню-бара macOS и встроенный Battle-Card дашборд строго на 127.0.0.1:9097. "
-                "Каждый запрос к API защищен сессионным токеном из URL-фрагмента, сравнением за постоянное время, "
-                "проверкой Host и Origin, строгим CSP и чистым DOM без innerHTML.",
+                "Работает в меню-баре macOS или системном трее Linux. Battle-Card открывается на 127.0.0.1:9097 "
+                "и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет "
+                "сессионный токен, Host и Origin и применяет строгий CSP.",
             ),
         ],
-        "sec_install_title": "Установка на macOS",
+        "sec_install_title": "Установка на macOS и Linux",
         "sec_install_intro": (
-            "Потребуется macOS (Apple Silicon или Intel) и установленный Throne с включенным локальным API "
-            "на 127.0.0.1:9095. Боевые бэкенды для Linux и Windows пока не готовы."
+            "На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb. Включите локальный API "
+            "Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы "
+            "укажите sentinel.user и путь к Throne.",
         ),
         "tabs": [
             (
                 "homebrew",
-                "Homebrew tap",
+                "Homebrew (macOS)",
                 "brew tap websanya/tap\nbrew install throne-sentinel\nsudo throne-sentinel install --with-headless\nsudo throne-sentinel verify",
-                "Сборка для Homebrew включает фичу packaged, поэтому команда throne-sentinel self-update не трогает файлы в Cellar, а подсказывает brew upgrade.",
+                "Обновляйте пакет командой brew upgrade websanya/tap/throne-sentinel.",
+            ),
+            (
+                "deb",
+                "Debian / Ubuntu (.deb)",
+                DEB_INSTALL,
+                "В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.",
             ),
             (
                 "releases",
-                "Релизы GitHub",
+                "Архив (macOS)",
                 f"curl -fLO {DOWNLOAD_ARM64_URL}\n"
-                f"curl -fLO {REPO_URL}/releases/download/v{RELEASE_VERSION}/SHA256SUMS.txt\n"
+                f"curl -fLO {RELEASE_DOWNLOAD_URL}/SHA256SUMS.txt\n"
                 f"shasum -a 256 -c SHA256SUMS.txt --ignore-missing\n"
                 f"xattr -dr com.apple.quarantine ./throne-sentinel*",
-                "Автономные архивы пока не подписаны сертификатом Apple Developer ID; после скачивания через браузер снимите карантин один раз.",
+                "Если скачали архив в браузере, сверьте контрольную сумму перед снятием атрибута карантина macOS.",
             ),
             (
                 "source",
-                "Сборка из исходников",
+                "Сборка из исходников (macOS)",
                 "cargo build --release --workspace --locked\n./packaging/macos/build-bundle.sh\nlaunchctl bootstrap \"gui/$(id -u)\" ~/Library/LaunchAgents/local.throne-sentinel.tray.plist\nsudo ~/.local/bin/throne-sentinel install --with-headless",
-                "Нужен Rust 1.85+ (edition 2024). Логи пишутся в /var/log/throne-sentinel/ и ~/Library/Logs/ThroneSentinel/.",
+                "Нужен Rust 1.90 или новее. Логи пишутся в /var/log/throne-sentinel/ и ~/Library/Logs/ThroneSentinel/.",
             ),
         ],
         "copy_label": "Копировать",
@@ -391,17 +417,18 @@ COPY = {
             "прямой доступ или полностью выгрузить все фоновые службы."
         ),
         "cli_snippet": (
-            "throne-sentinel status                 # Статус Throne, активный WAN, PF-страж и внешний IP\n"
+            "throne-sentinel status                 # Статус Throne, активный WAN, файрвол и внешний IP\n"
             "throne-sentinel connect best --group 1 # Подключить профиль с минимальным пингом в группе\n"
             "throne-sentinel test --kind deep       # Проверка Anti-TSPU без разрыва туннеля (пинг + IP + скорость)\n"
             "throne-sentinel bypass 5               # Пауза стража на 5 минут с автовозвратом в fail-closed\n"
-            "throne-sentinel mode gui               # Переход обратно в оконный Throne.app без утечек\n"
-            "sudo throne-sentinel stop              # Выгрузить оба демона и сбросить PF (0 служб в фоне)\n"
-            "sudo throne-sentinel uninstall         # Чистое удаление демонов, агента, бандла и якорей PF"
+            "throne-sentinel mode gui               # Переключиться на оконный Throne\n"
+            "sudo throne-sentinel stop              # Остановить службы и снять резервные правила\n"
+            "sudo throne-sentinel uninstall         # Удалить автономную установку"
         ),
         "sec_coex_title": "Совместимость с корпоративным VPN и слоевой конфиг",
         "sec_coex_intro": (
-            "Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml. "
+            "Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS "
+            "и в /etc/throne-sentinel/config.toml на Linux. "
             "Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, "
             "переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон "
             "throne-sentineld пользовательские оверлеи никогда не читает."
@@ -421,16 +448,16 @@ COPY = {
             "dynamic_rules_command = \"/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh\""
         ),
         "coex_note": (
-            "Файлы и хуки coexistence должны быть обычными файлами (не симлинками) во владении root:wheel "
-            "без прав записи для группы и остальных. Скрипт запускается без шелла с таймаутом 3 секунды и "
-            "лимитом вывода 64 КиБ, а правила проходят валидацию через pfctl -nv до загрузки."
+            "В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, "
+            "быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, "
+            "с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux."
         ),
         "sec_roadmap_title": "Поддержка платформ и план до v1.0.0",
         "roadmap_headers": ("Версия", "Платформа и состав", "Статус"),
         "roadmap_rows": [
             ("v0.1.0", "macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI", "Выпущена"),
-            ("v0.2.0", "macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap", "Текущая"),
-            ("v0.3.0", "Linux: таблица nftables throne_sentinel, юниты systemd, повышение прав через polkit, пакеты .deb и .rpm", "В планах"),
+            ("v0.2.0", "macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap", "Выпущена"),
+            ("v0.3.0", "Linux: таблица nftables inet throne_sentinel, systemd, polkit, пакеты .deb, RPM-спецификация. Обновленные действия в трее и Battle-Card.", "Текущая"),
             ("v0.4.0", "Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop", "В планах"),
             ("v1.0.0", "Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС", "В планах"),
         ],
@@ -438,7 +465,7 @@ COPY = {
         "nongoals": [
             "Нет автоматического переключения между VPN-профилями. Смена узла выполняется только вручную через CLI, меню-бар или дашборд, чтобы трафик незаметно не ушел в другую юрисдикцию.",
             "Нет записи в базу профилей или маршрутизацию Throne. Sentinel использует Throne как источник истины и общается только через Throne API v1.",
-            "Нет неавторизованного канала управления. Bypass, lock, смена режима, остановка служб, удаление и обновление бинарников требуют root или подтверждения администратора macOS.",
+            "Для bypass, lock, смены режима, остановки служб, удаления и обновления нужны права администратора.",
         ],
         "sec_faq_title": "Частые вопросы",
         "faqs": [
@@ -452,11 +479,11 @@ COPY = {
             ),
             (
                 "Можно ли вернуться обратно к обычному оконному Throne.app?",
-                "Да. Выполните throne-sentinel mode gui или нажмите «Switch to Throne GUI» в меню-баре. Sentinel остановит фоновый LaunchDaemon, не снимая резервный PF-якорь, откроет десктопный Throne.app в пользовательской сессии и восстановит активный профиль без окна утечки.",
+                "Да. Выполните throne-sentinel mode gui или выберите «Switch Throne to GUI» в меню-баре. Sentinel остановит фоновый LaunchDaemon, сохранит резервный PF-якорь и откроет Throne.app в вашей сессии.",
             ),
             (
                 "Как отключить все службы и вернуть обычный прямой интернет?",
-                "Выполните sudo throne-sentinel stop, чтобы выгрузить оба демона и очистить PF (в фоне не останется ни одной службы), либо sudo throne-sentinel unlock-direct для бессрочного прямого режима без удаления. Полностью убрать демоны, LaunchAgent, бандл и правила PF можно командой sudo throne-sentinel uninstall.",
+                "Выполните sudo throne-sentinel stop, чтобы остановить службы и снять резервные правила файрвола. Команда sudo throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок и оставляет программу установленной.",
             ),
         ],
         "theme_system": "Авто",
@@ -466,19 +493,21 @@ COPY = {
         "footer_links": [
             ("GitHub", REPO_URL),
             ("Архитектура", f"{REPO_URL}/blob/main/docs/ARCHITECTURE.ru.md"),
+            ("Настройка Linux", f"{REPO_URL}/blob/main/docs/linux-nftables.ru.md"),
             ("Безопасность", f"{REPO_URL}/blob/main/SECURITY.ru.md"),
             ("llms.txt", "../llms.txt"),
             ("Markdown", "index.md"),
             ("Каталог OSS", HUB_RU),
             ("websanya.ru", "https://websanya.ru/"),
         ],
-        "sw_reqs": "macOS 13+ (Apple Silicon или Intel), Throne 1.4.6+ с включенным локальным API",
+        "sw_reqs": "macOS 13+ или Linux с nftables и systemd. Throne 1.4.6+ с включенным локальным API.",
         "sw_features": [
             "Fail-closed демон резервной защиты macOS PF (com.apple/001.throne-sentinel-fallback)",
+            "Резервная защита Linux через nftables (table inet throne_sentinel), systemd и polkit",
             "Автоопределение активного физического WAN-интерфейса (firewall.interface = auto)",
             "Нативный Rust-клиент Throne API v1 (HMAC-SHA256 и ChaCha20-Poly1305)",
             "Глубокая проверка Anti-TSPU с обнаружением зависаний Fake-Green",
-            "Контроллер в меню-баре и локальный Battle-Card Web UI (127.0.0.1:9097)",
+            "Меню-бар macOS, системный трей Linux и локальный Battle-Card (127.0.0.1:9097)",
             "Fail-closed апдейтер с проверкой SHA-256, контракта Throne и автоматическим откатом",
             "Совместимость с корпоративными VPN через root-проверяемые статические и динамические хуки PF",
         ],
@@ -580,7 +609,7 @@ def build_json_ld(lang: str) -> str:
                 "url": page_url,
                 "codeRepository": REPO_URL,
                 "programmingLanguage": "Rust",
-                "operatingSystem": "macOS",
+                "operatingSystem": "macOS, Linux",
                 "applicationCategory": "SecurityApplication",
                 "softwareVersion": RELEASE_VERSION,
                 "datePublished": DATE_PUBLISHED,
@@ -1013,17 +1042,17 @@ def render_manifest() -> str:
 def render_llms_txt() -> str:
     return f"""# throne-sentinel
 
-> `throne-sentinel` is a Rust fail-closed OS firewall guard, menu-bar controller, localhost Battle-Card UI, CLI, and SHA-256 verified release updater for `Throne --headless` on macOS, built without Electron or `thronectl`. Created by Alexander Goncharov (`websanya`), author of `muos-observer`, `NeoRetro for muOS`, and `websanya.ru`.
+> `throne-sentinel` is a Rust fail-closed firewall, tray controller, localhost Battle-Card UI, CLI, and SHA-256 verified release updater for `Throne --headless` on macOS and Linux. Created by Alexander Goncharov (`websanya`).
 
 ### Disambiguation
 - `throne-sentinel` is a companion security guard and operator control plane for the open-source `throneproj/Throne` proxy client running in `--headless` mode. It is not a VPN provider, not a fork of Throne or sing-box, and not affiliated with Sentinel dVPN.
 
 ### Facts
-- Latest published release: `v{RELEASE_VERSION}` (released `{RELEASE_DATE}`, MIT License) with dynamic `firewall.interface = "auto"`, post-upgrade Throne compatibility contract check, layered config isolation, configurable `default_group`, dynamic `inbound` proxy port, HTTPS egress fallbacks, and prebuilt macOS Homebrew tap archives.
-- Runtime footprint: three Rust binaries (`throne-sentineld` ~1.0 MB, `throne-sentinel` ~2.9 MB, `throne-sentinel-tray` ~3.3 MB, Rust 1.85+ edition 2024, zero Electron).
-- Verified platform: tested live on Apple Silicon macOS against Throne `1.4.6` in `--headless` LaunchDaemon and GUI modes. Linux (`nftables` + `systemd` + `polkit`), Windows (`WFP` + Windows Service + UAC), and a native `gpui` desktop window are planned for `v0.3.0`, `v0.4.0`, and `v1.0.0`.
-- Firewall isolation: root `throne-sentineld` enforces `com.apple/001.throne-sentinel-fallback` behind Throne's `000.throne-guard.*`, holds an independent `pfctl -E` reference token, supports corporate VPN coexistence via root-owned `0700` hooks under a 3s timeout and 64 KiB cap, and authenticates `/var/run/throne-sentineld.sock` (`0600`) with `getpeereid` UID `0`.
-- Localhost UI security: `throne-sentinel-tray` binds strictly to `127.0.0.1:9097`, authenticates via a 128-bit fragment token moved to `sessionStorage` and `X-Sentinel-Token` with constant-time comparison, enforces `Host`/`Origin` allowlists, strict CSP (`default-src 'none'`), 64 KiB body cap, and zero `innerHTML`.
+- Version `v{RELEASE_VERSION}` (`{RELEASE_DATE}`, MIT license) adds Linux `nftables`, `systemd`, `polkit`, `.deb` packages and standalone archives for `amd64` and `arm64`. The tray and Battle-Card share action states and labels.
+- Source builds require Rust 1.90 or later (edition 2024). The three binaries are `throne-sentineld`, `throne-sentinel`, and `throne-sentinel-tray`.
+- Throne 1.4.6 was tested on Apple Silicon in both GUI and headless modes. Linux uses Throne in TUN mode. Windows (`WFP` and Windows Service) and a native `gpui` window are on the roadmap.
+- The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS and `table inet throne_sentinel` with `policy drop` on Linux. Both backends support automatic WAN tracking and explicit corporate VPN coexistence rules.
+- The Battle-Card listens on `127.0.0.1:9097`. API requests require a session token and pass `Host` and `Origin` checks. The dashboard applies a strict CSP and a 64 KiB request body limit.
 - Explicit non-goals: no automatic VPN profile failover (switching is always manual), no modification of Throne's profile database, and no unauthenticated privileged control socket.
 
 ### Citation
@@ -1037,9 +1066,11 @@ def render_llms_txt() -> str:
 
 ## Repository and documentation
 - [GitHub repository]({REPO_URL}): Rust source code, CI/Security workflows, and Discussions
-- [Release v{RELEASE_VERSION}]({RELEASE_TAG_URL}): macOS arm64 and amd64 archives, SHA256SUMS.txt, CycloneDX SBOM, and SLSA build provenance
+- [Release v{RELEASE_VERSION}]({RELEASE_TAG_URL}): macOS and Linux arm64 and amd64 archives, Debian packages, checksums, and SBOMs
 - [Architecture guide (EN)]({REPO_URL}/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, PF anchor stack, Throne API v1 wire protocol, and updater contract
 - [Architecture guide (RU)]({REPO_URL}/blob/main/docs/ARCHITECTURE.ru.md): Russian architecture and privilege separation reference
+- [Linux setup guide (EN)]({REPO_URL}/blob/main/docs/linux-nftables.md): nftables, systemd, polkit, and Debian package installation
+- [Linux setup guide (RU)]({REPO_URL}/blob/main/docs/linux-nftables.ru.md): Russian Linux setup and firewall reference
 - [Security policy]({REPO_URL}/blob/main/SECURITY.md): Threat model, localhost UI hardening, and private vulnerability reporting
 - [Homebrew tap]({TAP_URL}): `websanya/homebrew-tap` formula for macOS installation
 

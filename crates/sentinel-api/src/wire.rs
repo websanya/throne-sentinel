@@ -68,27 +68,39 @@ fn decode_key_bytes(b: &[u8]) -> String {
     }
     if let Some(rest) = b.strip_prefix(&[0xFF, 0xFE, 0x00, 0x00]) {
         return rest
-            .chunks_exact(4)
-            .filter_map(|c| char::from_u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .filter_map(|c| char::from_u32(u32::from_le_bytes(c)))
             .collect();
     }
     if let Some(rest) = b.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
         return rest
-            .chunks_exact(4)
-            .filter_map(|c| char::from_u32(u32::from_be_bytes([c[0], c[1], c[2], c[3]])))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .filter_map(|c| char::from_u32(u32::from_be_bytes(c)))
             .collect();
     }
     if let Some(rest) = b.strip_prefix(&[0xFF, 0xFE]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect();
         return String::from_utf16_lossy(&units);
     }
     if let Some(rest) = b.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes)
             .collect();
         return String::from_utf16_lossy(&units);
     }

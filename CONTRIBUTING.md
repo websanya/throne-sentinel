@@ -1,10 +1,10 @@
 # Contributing to throne-sentinel
 
-Contributions are welcome, especially for the upcoming `v0.2.0` Linux (`nftables` + `systemd`) and `v0.3.0` Windows (`WFP` + Windows Service) backends, as well as the `v1.0.0` native `gpui` desktop UI.
+Upcoming platform work includes the Windows backend (`WFP` and Windows Service) for `v0.4.0` and the native `gpui` desktop UI for `v1.0.0`.
 
 ## Development setup
 
-Requires Rust 1.85+ (`edition = "2024"`), `rustfmt`, `clippy`, and `node` (for dashboard JS syntax checks):
+Install Rust 1.90 or later with `rustfmt` and `clippy`, plus Node.js for the dashboard checks.
 
 ```bash
 make check

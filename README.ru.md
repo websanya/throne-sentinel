@@ -6,9 +6,9 @@
 [![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Fail-closed системный файрвол-страж, контроллер в меню-баре, локальный Battle-Card интерфейс, CLI и апдейтер релизов для `Throne --headless`.
+Резервный файрвол с политикой fail-closed, контроллер в трее, локальный интерфейс Battle-Card, CLI и обновления для `Throne --headless`.
 
-Написан на Rust без Electron и без зависимости от `thronectl`. Сейчас работает на macOS (проверено на Apple Silicon с Throne 1.4.6). Поддержка Linux (`nftables` и `systemd`), Windows (`WFP` и Windows Service) и нативный интерфейс на `gpui` запланированы до `v1.0.0`.
+Написан на Rust без Electron и без зависимости от `thronectl`. Выпускается для macOS и Linux. В Linux используются `nftables`, `systemd`, `polkit` и пакеты `.deb`. Поддержка Windows (`WFP` и Windows Service) и нативный интерфейс на `gpui` запланированы к `v1.0.0`.
 
 ## Зачем нужен этот инструмент
 
@@ -48,8 +48,8 @@ flowchart LR
 | Версия | Состав | Статус |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Выпущена |
-| `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | Текущая |
-| `v0.3.0` | Linux (таблица `nftables` `throne_sentinel`, юниты `systemd`, `polkit`, пакеты `.deb`/`.rpm`) | В разработке (`main`) |
+| `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | Выпущена |
+| `v0.3.0` | Linux (таблица `nftables` `inet throne_sentinel`, `systemd`, `polkit`, пакеты `.deb`, RPM-спецификация), обновленные действия в трее и Battle-Card | Текущая |
 | `v0.4.0` | Windows (Windows Filtering Platform, Windows Service, UAC, WinGet/Scoop) | В планах |
 | `v1.0.0` | Нативный десктопный интерфейс на `gpui` вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |
 
@@ -72,7 +72,7 @@ brew install throne-sentinel
 
 ### Релизы GitHub (автономные бинарники)
 
-Скачайте `throne-sentinel-v0.2.0-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.2.0-macos-amd64.zip` (Intel) со страницы релизов и проверьте контрольную сумму по `SHA256SUMS.txt`:
+Скачайте `throne-sentinel-v0.3.0-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.3.0-macos-amd64.zip` (Intel) со страницы релизов и проверьте контрольную сумму по `SHA256SUMS.txt`:
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -86,13 +86,32 @@ xattr -dr com.apple.quarantine ./throne-sentinel*
 
 ### Сборка из исходников
 
-Нужен Rust 1.85+ (`edition = "2024"`):
+Нужен Rust 1.90+ (`edition = "2024"`):
 
 ```bash
 cargo build --release --workspace --locked
 ./packaging/macos/build-bundle.sh
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.tray.plist
 ```
+
+## Установка (Linux)
+
+Скачайте пакет для Debian или Ubuntu под `amd64` или `arm64` со страницы релизов GitHub и сверьте контрольную сумму по `SHA256SUMS.txt`. Запустите Throne в режиме TUN. Перед запуском службы укажите в конфигурации `sentinel.user` и путь к Throne.
+
+```bash
+sudo apt install ./throne-sentinel_0.3.0_amd64.deb
+sudoedit /etc/throne-sentinel/config.toml
+sudo systemctl enable --now throne-sentineld.service
+throne-sentinel verify
+```
+
+Если скачали автономный архив, сверьте контрольную сумму, распакуйте архив и запустите установщик из полученного каталога.
+
+```bash
+sudo ./throne-sentinel install
+```
+
+Настройка режима TUN, служб systemd и повышения прав описана в [руководстве для Linux](docs/linux-nftables.ru.md).
 
 ## Быстрый старт (macOS)
 

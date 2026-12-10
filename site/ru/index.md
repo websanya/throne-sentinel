@@ -1,28 +1,28 @@
 # throne-sentinel (RU)
 
-Когда Throne работает без окна в режиме --headless, его падение или поздний старт после сна могут выпустить трафик мимо туннеля. throne-sentinel держит отдельный root-якорь macOS PF, сам отслеживает переключение между Wi-Fi и проводным Ethernet и дает легкий меню-бар на Rust, локальный Battle-Card интерфейс и апдейтер с автооткатом. Проверено на Apple Silicon с Throne 1.4.6.
+При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила в PF на macOS и в nftables на Linux и отслеживает активный WAN-интерфейс. Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card.
 
 ## Три небольших бинарника и четкая граница привилегий
 
-Повседневное управление туннелем работает без прав администратора. Права root есть только у демона файрвола, а любой bypass, смена режима или обновление требуют подтверждения через Touch ID.
+Повседневное управление туннелем работает без прав администратора. Для bypass, смены режима и обновления CLI запрашивает Touch ID или подтверждение администратора на macOS и использует polkit на Linux.
 
-### `throne-sentineld` (root LaunchDaemon · ~1,0 МБ)
+### `throne-sentineld` (Привилегированный демон)
 
-Держит якорь com.apple/001.throne-sentinel-fallback за нативным 000.throne-guard.* от Throne и собственный reference-токен pfctl -E. Отслеживает активный физический WAN (Wi-Fi, USB-C, Thunderbolt Ethernet), выдает временный bypass для captive-порталов с автовозвратом и принимает команды только по root-сокету 0600 с проверкой UID через getpeereid.
+Держит резервный якорь PF на macOS и отдельную таблицу nftables с политикой drop для исходящего трафика на Linux. Отслеживает активный WAN-интерфейс, возвращает защиту после временного bypass и проверяет права клиента при подключении к root-сокету.
 
-### `throne-sentinel` (CLI и апдейтер · ~2,9 МБ)
+### `throne-sentinel` (CLI и обновления)
 
 Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением зависаний Fake-Green), переключает режимы GUI и headless без утечек и обновляет Throne со сверкой SHA-256, проверкой контракта и автоматическим откатом .prev.
 
-### `throne-sentinel-tray` (Непривилегированный UI · ~3,3 МБ)
+### `throne-sentinel-tray` (Интерфейс без прав root)
 
-Нативная иконка меню-бара macOS и встроенный Battle-Card дашборд строго на 127.0.0.1:9097. Каждый запрос к API защищен сессионным токеном из URL-фрагмента, сравнением за постоянное время, проверкой Host и Origin, строгим CSP и чистым DOM без innerHTML.
+Работает в меню-баре macOS или системном трее Linux. Battle-Card открывается на 127.0.0.1:9097 и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет сессионный токен, Host и Origin и применяет строгий CSP.
 
-## Установка на macOS
+## Установка на macOS и Linux
 
-Потребуется macOS (Apple Silicon или Intel) и установленный Throne с включенным локальным API на 127.0.0.1:9095. Боевые бэкенды для Linux и Windows пока не готовы.
+('На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.',)
 
-### Homebrew tap
+### Homebrew (macOS)
 
 ```bash
 brew tap websanya/tap
@@ -31,20 +31,35 @@ sudo throne-sentinel install --with-headless
 sudo throne-sentinel verify
 ```
 
-Сборка для Homebrew включает фичу packaged, поэтому команда throne-sentinel self-update не трогает файлы в Cellar, а подсказывает brew upgrade.
+Обновляйте пакет командой brew upgrade websanya/tap/throne-sentinel.
 
-### Релизы GitHub
+### Debian / Ubuntu (.deb)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/throne-sentinel-v0.2.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.2.0/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel_0.3.0_amd64.deb &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt &&
+deb_checksum=$(awk '$2 == "throne-sentinel_0.3.0_amd64.deb"' SHA256SUMS.txt) &&
+[ -n "$deb_checksum" ] && printf '%s\n' "$deb_checksum" | sha256sum -c - &&
+sudo apt install ./throne-sentinel_0.3.0_amd64.deb &&
+sudoedit /etc/throne-sentinel/config.toml &&
+sudo systemctl enable --now throne-sentineld.service &&
+throne-sentinel verify
+```
+
+В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.
+
+### Архив (macOS)
+
+```bash
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
 
-Автономные архивы пока не подписаны сертификатом Apple Developer ID; после скачивания через браузер снимите карантин один раз.
+Если скачали архив в браузере, сверьте контрольную сумму перед снятием атрибута карантина macOS.
 
-### Сборка из исходников
+### Сборка из исходников (macOS)
 
 ```bash
 cargo build --release --workspace --locked
@@ -53,25 +68,25 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.
 sudo ~/.local/bin/throne-sentinel install --with-headless
 ```
 
-Нужен Rust 1.85+ (edition 2024). Логи пишутся в /var/log/throne-sentinel/ и ~/Library/Logs/ThroneSentinel/.
+Нужен Rust 1.90 или новее. Логи пишутся в /var/log/throne-sentinel/ и ~/Library/Logs/ThroneSentinel/.
 
 ## Основные команды и быстрый возврат в прямой интернет
 
 При проблемах с captive-порталом или локальной сетью можно одной командой временно открыть прямой доступ или полностью выгрузить все фоновые службы.
 
 ```bash
-throne-sentinel status                 # Статус Throne, активный WAN, PF-страж и внешний IP
+throne-sentinel status                 # Статус Throne, активный WAN, файрвол и внешний IP
 throne-sentinel connect best --group 1 # Подключить профиль с минимальным пингом в группе
 throne-sentinel test --kind deep       # Проверка Anti-TSPU без разрыва туннеля (пинг + IP + скорость)
 throne-sentinel bypass 5               # Пауза стража на 5 минут с автовозвратом в fail-closed
-throne-sentinel mode gui               # Переход обратно в оконный Throne.app без утечек
-sudo throne-sentinel stop              # Выгрузить оба демона и сбросить PF (0 служб в фоне)
-sudo throne-sentinel uninstall         # Чистое удаление демонов, агента, бандла и якорей PF
+throne-sentinel mode gui               # Переключиться на оконный Throne
+sudo throne-sentinel stop              # Остановить службы и снять резервные правила
+sudo throne-sentinel uninstall         # Удалить автономную установку
 ```
 
 ## Совместимость с корпоративным VPN и слоевой конфиг
 
-Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml. Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон throne-sentineld пользовательские оверлеи никогда не читает.
+Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS и в /etc/throne-sentinel/config.toml на Linux. Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон throne-sentineld пользовательские оверлеи никогда не читает.
 
 ```toml
 [throne]
@@ -90,15 +105,15 @@ allow_interfaces = ["wg0"]
 dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh"
 ```
 
-Файлы и хуки coexistence должны быть обычными файлами (не симлинками) во владении root:wheel без прав записи для группы и остальных. Скрипт запускается без шелла с таймаутом 3 секунды и лимитом вывода 64 КиБ, а правила проходят валидацию через pfctl -nv до загрузки.
+В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux.
 
 ## Поддержка платформ и план до v1.0.0
 
 | Версия | Платформа и состав | Статус |
 |---|---|---|
 | `v0.1.0` | macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI | Выпущена |
-| `v0.2.0` | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Текущая |
-| `v0.3.0` | Linux: таблица nftables throne_sentinel, юниты systemd, повышение прав через polkit, пакеты .deb и .rpm | В планах |
+| `v0.2.0` | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Выпущена |
+| `v0.3.0` | Linux: таблица nftables inet throne_sentinel, systemd, polkit, пакеты .deb, RPM-спецификация. Обновленные действия в трее и Battle-Card. | Текущая |
 | `v0.4.0` | Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop | В планах |
 | `v1.0.0` | Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС | В планах |
 
@@ -106,7 +121,7 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 
 - Нет автоматического переключения между VPN-профилями. Смена узла выполняется только вручную через CLI, меню-бар или дашборд, чтобы трафик незаметно не ушел в другую юрисдикцию.
 - Нет записи в базу профилей или маршрутизацию Throne. Sentinel использует Throne как источник истины и общается только через Throne API v1.
-- Нет неавторизованного канала управления. Bypass, lock, смена режима, остановка служб, удаление и обновление бинарников требуют root или подтверждения администратора macOS.
+- Для bypass, lock, смены режима, остановки служб, удаления и обновления нужны права администратора.
 
 ## Частые вопросы
 
@@ -120,8 +135,8 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 
 ### Можно ли вернуться обратно к обычному оконному Throne.app?
 
-Да. Выполните throne-sentinel mode gui или нажмите «Switch to Throne GUI» в меню-баре. Sentinel остановит фоновый LaunchDaemon, не снимая резервный PF-якорь, откроет десктопный Throne.app в пользовательской сессии и восстановит активный профиль без окна утечки.
+Да. Выполните throne-sentinel mode gui или выберите «Switch Throne to GUI» в меню-баре. Sentinel остановит фоновый LaunchDaemon, сохранит резервный PF-якорь и откроет Throne.app в вашей сессии.
 
 ### Как отключить все службы и вернуть обычный прямой интернет?
 
-Выполните sudo throne-sentinel stop, чтобы выгрузить оба демона и очистить PF (в фоне не останется ни одной службы), либо sudo throne-sentinel unlock-direct для бессрочного прямого режима без удаления. Полностью убрать демоны, LaunchAgent, бандл и правила PF можно командой sudo throne-sentinel uninstall.
+Выполните sudo throne-sentinel stop, чтобы остановить службы и снять резервные правила файрвола. Команда sudo throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок и оставляет программу установленной.

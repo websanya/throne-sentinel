@@ -263,29 +263,29 @@ fn build_menu_spec(snap: &AppSnapshot, dashboard_ready: bool) -> Vec<MenuNode> {
     nodes.push(MenuNode::Label(guard_line));
 
     // Top-level 1-click update items (only when an update is actually available)
-    if let Some(u) = &snap.throne_update {
-        if u.update_available {
-            nodes.push(MenuNode::Item {
-                label: format!(
-                    "Install Throne Update ({} -> {}) · {AUTH_LABEL}",
-                    u.current_version, u.latest_version
-                ),
-                enabled: true,
-                action: ActionKind::InstallThroneUpdate,
-            });
-        }
+    if let Some(u) = &snap.throne_update
+        && u.update_available
+    {
+        nodes.push(MenuNode::Item {
+            label: format!(
+                "Install Throne Update ({} -> {}) · {AUTH_LABEL}",
+                u.current_version, u.latest_version
+            ),
+            enabled: true,
+            action: ActionKind::InstallThroneUpdate,
+        });
     }
-    if let Some(u) = &snap.sentinel_update {
-        if u.update_available {
-            nodes.push(MenuNode::Item {
-                label: format!(
-                    "Install Sentinel Update (v{} -> v{}) · {AUTH_LABEL}",
-                    u.current_version, u.latest_version
-                ),
-                enabled: true,
-                action: ActionKind::InstallSentinelUpdate,
-            });
-        }
+    if let Some(u) = &snap.sentinel_update
+        && u.update_available
+    {
+        nodes.push(MenuNode::Item {
+            label: format!(
+                "Install Sentinel Update (v{} -> v{}) · {AUTH_LABEL}",
+                u.current_version, u.latest_version
+            ),
+            enabled: true,
+            action: ActionKind::InstallSentinelUpdate,
+        });
     }
 
     nodes.push(MenuNode::Separator);
@@ -829,8 +829,8 @@ fn main() -> Result<()> {
                                 ActionKind::CheckUpdates => {
                                     refresh_state(&cfg_w, &shared_w, false, true);
                                     let snap = lock_snapshot(&shared_w).clone();
-                                    if let Some(u) = &snap.throne_update {
-                                        if u.update_available {
+                                    if let Some(u) = &snap.throne_update
+                                        && u.update_available {
                                             notify_os(
                                                 "Throne Update Available",
                                                 &format!(
@@ -839,7 +839,6 @@ fn main() -> Result<()> {
                                                 ),
                                             );
                                         }
-                                    }
                                 }
                                 ActionKind::InstallThroneUpdate => {
                                     notify_os(
@@ -1132,10 +1131,9 @@ mod tests {
                 enabled,
                 items,
             } = n
+                && label.starts_with(prefix)
             {
-                if label.starts_with(prefix) {
-                    return Some((label.as_str(), *enabled, items.as_slice()));
-                }
+                return Some((label.as_str(), *enabled, items.as_slice()));
             }
         }
         None

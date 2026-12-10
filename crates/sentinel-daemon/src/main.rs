@@ -74,15 +74,11 @@ impl ThroneHook for LiveThroneHook {
             return;
         }
         if let Ok(client) = ThroneClient::from_config(cfg) {
-            if restore_ks {
-                if let Err(e) = client.set_kill_switch(true) {
-                    eprintln!("[sentineld] failed to re-enable Throne kill_switch: {e}");
-                }
+            if restore_ks && let Err(e) = client.set_kill_switch(true) {
+                eprintln!("[sentineld] failed to re-enable Throne kill_switch: {e}");
             }
-            if restore_tun {
-                if let Err(e) = client.set_tun(true) {
-                    eprintln!("[sentineld] failed to re-enable Throne TUN: {e}");
-                }
+            if restore_tun && let Err(e) = client.set_tun(true) {
+                eprintln!("[sentineld] failed to re-enable Throne TUN: {e}");
             }
         }
     }
