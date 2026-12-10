@@ -1084,6 +1084,8 @@ mod tests {
             fs::{File, OpenOptions},
             io::{BufRead, BufReader, Write},
             os::windows::ffi::OsStrExt,
+            sync::atomic::Ordering,
+            time::Instant,
         };
         use windows_sys::Win32::{
             Foundation::CloseHandle,
@@ -1106,7 +1108,7 @@ mod tests {
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let stop = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         assert!(!stop.is_null());
-        let listener = windows_pipe::start_windows_control_server_with_sddl(
+        let (listener, active_conns) = windows_pipe::start_windows_control_server_with_sddl(
             name.clone(),
             harness.state,
             harness.hook,
@@ -1146,14 +1148,32 @@ mod tests {
                 .message
                 .contains("byte limit")
         );
+        let wait_for_active = |expected| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let actual = active_conns.load(Ordering::Acquire);
+                if actual == expected {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "expected {expected} active control connections, found {actual}"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for_active(0);
         let held: Vec<File> = (0..MAX_CONTROL_CONNS).map(|_| open()).collect();
-        thread::sleep(Duration::from_millis(300));
+        wait_for_active(MAX_CONTROL_CONNS);
         for _ in 0..4 {
             let mut pipe = open();
             let mut line = String::new();
             BufReader::new(&mut pipe).read_line(&mut line).unwrap();
             let response: ControlResponse = serde_json::from_str(&line).unwrap();
-            assert!(response.message.contains("too many concurrent"));
+            assert!(
+                response.message.contains("too many concurrent"),
+                "unexpected response: {response:?}"
+            );
         }
         let stalled: Vec<File> = (0..16).map(|_| open()).collect();
         thread::sleep(Duration::from_millis(100));

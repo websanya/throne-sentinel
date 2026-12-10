@@ -266,7 +266,7 @@ pub(super) fn start_windows_control_server_with_sddl(
     hook: Arc<dyn ThroneHook>,
     stop: HANDLE,
     sddl: Option<&str>,
-) -> Result<thread::JoinHandle<()>> {
+) -> Result<(thread::JoinHandle<()>, Arc<AtomicUsize>)> {
     anyhow::ensure!(!path.contains('\0'), "control pipe path contains NUL");
     let name: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
     let first = create_pipe(&name, sddl, true)?;
@@ -275,8 +275,9 @@ pub(super) fn start_windows_control_server_with_sddl(
     mem::forget(first);
     let stop = stop as usize;
     let sddl = sddl.map(str::to_owned);
+    let active_conns = Arc::new(AtomicUsize::new(0));
+    let active = Arc::clone(&active_conns);
     let listener = thread::spawn(move || {
-        let active = Arc::new(AtomicUsize::new(0));
         let mut next = OwnedHandle(raw_first as HANDLE);
         'listen: loop {
             // SAFETY: Stop event is live until this listener exits.
@@ -418,5 +419,5 @@ pub(super) fn start_windows_control_server_with_sddl(
             });
         }
     });
-    Ok(listener)
+    Ok((listener, active_conns))
 }

@@ -191,12 +191,12 @@ fn inspect(path: &Path, ancestors_only: bool, guard: &mut TrustGuard) -> Result<
         if unsafe { GetAce(acl, index, &mut raw) } == 0 {
             return Err(std::io::Error::last_os_error()).context("inspect ACL entry");
         }
-        if raw.is_null() {
-            bail!("GetAce returned null ACE pointer for {}", path.display());
-        }
+        let ace_ptr = std::ptr::NonNull::new(raw).ok_or_else(|| {
+            anyhow::anyhow!("GetAce returned null ACE pointer for {}", path.display())
+        })?;
         // SAFETY: GetAce returned a valid ACE within the descriptor.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let header = unsafe { &*raw.cast::<ACE_HEADER>() };
+        let header = unsafe { ace_ptr.cast::<ACE_HEADER>().as_ref() };
         if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             continue;
         }
@@ -204,7 +204,7 @@ fn inspect(path: &Path, ancestors_only: bool, guard: &mut TrustGuard) -> Result<
             0 => {
                 // SAFETY: Type 0 is an ACCESS_ALLOWED_ACE containing its SID at SidStart.
                 // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-                let ace = unsafe { &*raw.cast::<ACCESS_ALLOWED_ACE>() };
+                let ace = unsafe { ace_ptr.cast::<ACCESS_ALLOWED_ACE>().as_ref() };
                 if allows_untrusted_write(ace.Mask, ancestors_only)
                     && !trusted((&ace.SidStart as *const u32).cast_mut().cast())
                 {

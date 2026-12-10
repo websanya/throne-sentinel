@@ -174,7 +174,7 @@ pub(super) fn start_console_pipe(
     hook: Arc<dyn ThroneHook>,
 ) -> Result<ConsoleServer> {
     let stop = Event::new()?;
-    let thread = super::windows_pipe::start_windows_control_server_with_sddl(
+    let (thread, _) = super::windows_pipe::start_windows_control_server_with_sddl(
         path,
         state,
         hook,
@@ -357,7 +357,7 @@ fn run_guard(
         fw,
     }));
     let hook: Arc<dyn ThroneHook> = Arc::new(super::LiveThroneHook);
-    let thread = super::windows_pipe::start_windows_control_server_with_sddl(
+    let (thread, _) = super::windows_pipe::start_windows_control_server_with_sddl(
         socket,
         Arc::clone(&state),
         Arc::clone(&hook),
