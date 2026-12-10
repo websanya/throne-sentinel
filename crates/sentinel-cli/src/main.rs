@@ -1,6 +1,9 @@
 mod daemon_ipc;
 mod install_linux;
+#[cfg(not(target_os = "windows"))]
 mod install_macos;
+#[cfg(target_os = "windows")]
+mod install_windows;
 mod updater_cmd;
 
 use anyhow::{Context, Result, bail};
@@ -95,7 +98,7 @@ enum Commands {
         minutes: u64,
         #[arg(long, default_value = "captive portal / maintenance")]
         reason: String,
-        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux)
+        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux, UAC on Windows)
         #[arg(long)]
         gui_auth: bool,
     },
@@ -128,7 +131,7 @@ enum Commands {
     UpdateThrone {
         #[arg(short = 'y', long)]
         yes: bool,
-        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux)
+        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux, UAC on Windows)
         #[arg(long)]
         gui_auth: bool,
         /// Override user owning Throne data directory (internal for elevated calls)
@@ -139,14 +142,14 @@ enum Commands {
     SelfUpdate {
         #[arg(short = 'y', long)]
         yes: bool,
-        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux)
+        /// Use OS GUI privilege prompt (Touch ID on macOS, Polkit pkexec on Linux, UAC on Windows)
         #[arg(long)]
         gui_auth: bool,
         /// Override user owning tray/app directory (internal for elevated calls)
         #[arg(long)]
         user: Option<String>,
     },
-    /// Install & start throne-sentineld system daemon (macOS LaunchDaemon / Linux systemd, requires sudo)
+    /// Install & start throne-sentineld system daemon (macOS LaunchDaemon / Linux systemd / Windows Service, requires administrator privileges)
     Install {
         /// Also install Throne headless system service (replaces desktop GUI with background daemon)
         #[arg(long)]
@@ -711,12 +714,19 @@ fn main() -> Result<()> {
             {
                 install_linux::run_install(&cfg, with_headless, yes)?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_install(&cfg, with_headless, yes)?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_install(&cfg, with_headless, yes)?;
             }
         }
         Commands::Verify => {
+            #[cfg(target_os = "windows")]
+            install_windows::run_verify(&cfg)?;
+            #[cfg(not(target_os = "windows"))]
             install_macos::run_verify(&cfg)?;
         }
         Commands::Rollback => {
@@ -724,7 +734,11 @@ fn main() -> Result<()> {
             {
                 install_linux::run_rollback(&cfg)?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_rollback(&cfg)?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_rollback(&cfg)?;
             }
@@ -735,7 +749,11 @@ fn main() -> Result<()> {
             {
                 install_linux::run_unlock_direct(&eff_cfg, gui_auth, cli.config.as_deref())?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_unlock_direct(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_unlock_direct(&eff_cfg, gui_auth, cli.config.as_deref())?;
             }
@@ -750,7 +768,16 @@ fn main() -> Result<()> {
             {
                 install_linux::run_switch_mode(&eff_cfg, &target, gui_auth, cli.config.as_deref())?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_switch_mode(
+                    &eff_cfg,
+                    &target,
+                    gui_auth,
+                    cli.config.as_deref(),
+                )?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_switch_mode(&eff_cfg, &target, gui_auth, cli.config.as_deref())?;
             }
@@ -761,7 +788,11 @@ fn main() -> Result<()> {
             {
                 install_linux::run_stop_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_stop_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_stop_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
             }
@@ -772,7 +803,11 @@ fn main() -> Result<()> {
             {
                 install_linux::run_start_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_start_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_start_daemons(&eff_cfg, gui_auth, cli.config.as_deref())?;
             }
@@ -792,7 +827,16 @@ fn main() -> Result<()> {
                     cli.config.as_deref(),
                 )?;
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "windows")]
+            {
+                install_windows::run_uninstall(
+                    &eff_cfg,
+                    purge_config,
+                    gui_auth,
+                    cli.config.as_deref(),
+                )?;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 install_macos::run_uninstall(
                     &eff_cfg,

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod dashboard;
 mod icons;
 mod state;
@@ -21,6 +26,30 @@ use std::time::{Duration, Instant};
 use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+fn tray_tooltip(snap: &AppSnapshot) -> String {
+    let guard = match snap.daemon.as_ref() {
+        None => "unavailable",
+        Some(d) if d.paused_direct => "direct",
+        Some(d) if d.bypass_remaining_secs().is_some() => "bypassed",
+        Some(d) if d.last_error.is_some() => "error",
+        Some(d) if d.fallback_active => "active",
+        Some(_) => "inactive",
+    };
+    let text = format!(
+        "Throne Sentinel: {:?} | Guard: {guard} | {}",
+        snap.health,
+        snap.menu_title.trim()
+    );
+    let mut size = 0;
+    text.chars()
+        .filter(|ch| !ch.is_control())
+        .take_while(|ch| {
+            size += ch.len_utf16();
+            size <= 127
+        })
+        .collect()
+}
 
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
@@ -621,6 +650,38 @@ fn cached_icon(cache: &HashMap<HealthState, Icon>, state: HealthState) -> Icon {
         .unwrap_or_else(|| icons::shield_icon(state))
 }
 
+fn open_url(url: &str) {
+    #[cfg(not(windows))]
+    let _ = open::that_detached(url);
+    #[cfg(windows)]
+    {
+        use std::ptr::{null, null_mut};
+        use windows_sys::{
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            core::w,
+        };
+        if url.contains('\0') || !(url.starts_with("https://") || url.starts_with("http://")) {
+            return;
+        }
+        let wide: Vec<u16> = url.encode_utf16().chain([0]).collect();
+        // SAFETY: The URL and verb are live, NUL-terminated strings. Other parameters are optional.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let opened = unsafe {
+            ShellExecuteW(
+                null_mut(),
+                w!("open"),
+                wide.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if opened as isize <= 32 {
+            eprintln!("[tray] could not open browser");
+        }
+    }
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(ref cfg_path) = args.config {
@@ -718,6 +779,7 @@ fn main() -> Result<()> {
             Event::UserEvent(UserEvent::StateUpdated) => {
                 if let Some(ref tray) = tray_icon {
                     let snap = lock_snapshot(&shared).clone();
+                    let _ = tray.set_tooltip(Some(tray_tooltip(&snap)));
                     if snap.health != last_health {
                         let _ = tray.set_icon(Some(cached_icon(&icon_cache, snap.health)));
                         last_health = snap.health;
@@ -746,11 +808,11 @@ fn main() -> Result<()> {
                     }
                     ActionKind::OpenDashboard => {
                         if let Some(ref url) = dashboard_url {
-                            let _ = open::that_detached(url);
+                            open_url(url);
                         }
                     }
                     ActionKind::OpenReleaseUrl(url) => {
-                        let _ = open::that_detached(url);
+                        open_url(&url);
                     }
                     other => {
                         let cfg_w = cfg.clone();
@@ -1030,6 +1092,22 @@ mod tests {
     use sentinel_api::types::{ThroneCapabilities, ThroneProfile, ThroneStatus};
     use sentinel_api::{EgressResult, UpdateCheckResult};
     use sentinel_core::{DaemonStatus, ipc::unix_now};
+
+    #[test]
+    fn tooltip_reports_guard_and_fits_windows_limit() {
+        let mut snap = healthy_snapshot();
+        snap.health = HealthState::Green;
+        snap.menu_title = "Relay-Primary".into();
+        let tip = tray_tooltip(&snap);
+        assert!(
+            tip.contains("Green") && tip.contains("Relay-Primary") && tip.contains("Guard: active")
+        );
+        snap.menu_title = "😀".repeat(200);
+        assert!(tray_tooltip(&snap).encode_utf16().count() <= 127);
+        snap.daemon = None;
+        snap.menu_title.clear();
+        assert!(tray_tooltip(&snap).contains("Guard: unavailable"));
+    }
 
     fn sample_profiles() -> Vec<ThroneProfile> {
         vec![

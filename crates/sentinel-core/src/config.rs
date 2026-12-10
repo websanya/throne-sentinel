@@ -97,7 +97,8 @@ impl Default for SentinelSection {
         Self {
             user: std::env::var("SUDO_USER")
                 .or_else(|_| std::env::var("USER"))
-                .unwrap_or_else(|_| "root".to_string()),
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| if cfg!(windows) { "SYSTEM" } else { "root" }.to_string()),
             status_file: default_status_file(),
             control_socket: default_control_socket(),
             poll_interval_secs: 3,
@@ -144,8 +145,20 @@ pub fn default_config_path() -> PathBuf {
 }
 
 pub fn user_config_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".config/throne-sentinel/config.toml"))
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|s| !s.is_empty()) {
+            return Some(PathBuf::from(appdata).join(r"Throne Sentinel\config.toml"));
+        }
+        std::env::var_os("USERPROFILE")
+            .filter(|s| !s.is_empty())
+            .map(|home| PathBuf::from(home).join(r".config\throne-sentinel\config.toml"))
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(PathBuf::from(home).join(".config/throne-sentinel/config.toml"))
+    }
 }
 
 fn default_throne_app_path() -> String {
@@ -186,24 +199,65 @@ fn default_control_socket() -> String {
 }
 
 fn default_wan_interface() -> String {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     {
         "auto".to_string()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         "eth0".to_string()
     }
 }
 
-fn is_running_as_root() -> bool {
+pub fn is_running_as_root() -> bool {
     #[cfg(unix)]
     {
         // SAFETY: `geteuid` is an infallible POSIX getter with no pointer arguments.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         unsafe { libc::geteuid() == 0 }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::ptr::null_mut;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Security::{
+            CheckTokenMembership, CreateWellKnownSid, GetTokenInformation, SECURITY_MAX_SID_SIZE,
+            TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation, WinBuiltinAdministratorsSid,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let mut token = null_mut();
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut returned = 0;
+        let mut sid = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+        let mut sid_len = SECURITY_MAX_SID_SIZE;
+        let mut member = 0;
+        // SAFETY: All pointers refer to correctly sized live buffers; the opened token is closed.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let elevated = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut returned,
+            ) != 0
+                && elevation.TokenIsElevated != 0;
+            CloseHandle(token);
+            elevated
+                && CreateWellKnownSid(
+                    WinBuiltinAdministratorsSid,
+                    null_mut(),
+                    sid.as_mut_ptr().cast(),
+                    &mut sid_len,
+                ) != 0
+                && CheckTokenMembership(null_mut(), sid.as_mut_ptr().cast(), &mut member) != 0
+                && member != 0
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         false
     }
@@ -361,6 +415,7 @@ impl SentinelConfig {
         if !self.throne.api_key_file.trim().is_empty() {
             return expand_tilde(&self.throne.api_key_file);
         }
+        #[cfg(not(windows))]
         let home = std::env::var("HOME").unwrap_or_else(|_| {
             #[cfg(target_os = "macos")]
             {
@@ -407,9 +462,65 @@ impl SentinelConfig {
         }
         #[cfg(target_os = "windows")]
         {
-            let appdata = std::env::var("APPDATA").unwrap_or(home);
-            PathBuf::from(appdata).join(r"Throne\config\api.key")
+            self.resolve_windows_throne_data_dir()
+                .join(r"config\api.key")
         }
+    }
+
+    #[cfg(windows)]
+    pub fn resolve_windows_throne_data_dir(&self) -> PathBuf {
+        let key = expand_tilde(&self.throne.api_key_file);
+        if key
+            .file_name()
+            .is_some_and(|s| s.eq_ignore_ascii_case("api.key"))
+            && key
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|s| s.eq_ignore_ascii_case("config"))
+            && let Some(dir) = key.parent().and_then(Path::parent)
+        {
+            return dir.to_path_buf();
+        }
+        let app = PathBuf::from(&self.throne.app_path);
+        let dir = if app
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+        {
+            app.parent().unwrap_or(&app)
+        } else {
+            &app
+        };
+        if dir.join(r"config\api.key").exists() || dir.join(r"config\throne.db").exists() {
+            return dir.to_path_buf();
+        }
+        let interactive = !self.sentinel.user.eq_ignore_ascii_case("SYSTEM")
+            && std::env::var("USERNAME").is_ok_and(|s| s.eq_ignore_ascii_case(&self.sentinel.user))
+            && !std::env::var("USERPROFILE")
+                .is_ok_and(|s| s.to_ascii_lowercase().contains("systemprofile"))
+            && !std::env::var("APPDATA")
+                .is_ok_and(|s| s.to_ascii_lowercase().contains("systemprofile"));
+        if interactive && let Some(appdata) = std::env::var_os("APPDATA").filter(|s| !s.is_empty())
+        {
+            return PathBuf::from(appdata).join("Throne");
+        }
+        if is_safe_username(&self.sentinel.user)
+            && !self.sentinel.user.eq_ignore_ascii_case("SYSTEM")
+        {
+            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+            let user = PathBuf::from(format!("{drive}\\"))
+                .join("Users")
+                .join(&self.sentinel.user)
+                .join("AppData");
+            let roaming = user.join(r"Roaming\Throne");
+            if roaming.exists() {
+                return roaming;
+            }
+            let local = user.join(r"Local\Throne");
+            if local.join("config").exists() {
+                return local;
+            }
+        }
+        PathBuf::from(r"C:\ProgramData\Throne")
     }
 
     pub fn resolve_api_addr(&self) -> String {
@@ -421,8 +532,15 @@ impl SentinelConfig {
 }
 
 pub fn expand_tilde(path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Ok(home) = std::env::var("HOME")
+    #[cfg(windows)]
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"));
+    #[cfg(not(windows))]
+    let home = std::env::var("HOME");
+    let rest = path.strip_prefix("~/");
+    #[cfg(windows)]
+    let rest = rest.or_else(|| path.strip_prefix("~\\"));
+    if let Some(rest) = rest
+        && let Ok(home) = home
     {
         return PathBuf::from(home).join(rest);
     }
@@ -430,22 +548,49 @@ pub fn expand_tilde(path: &str) -> PathBuf {
 }
 
 pub fn is_safe_username(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name != "."
-        && name != ".."
-        && !name.starts_with('-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    #[cfg(windows)]
+    {
+        !name.is_empty()
+            && name.encode_utf16().count() <= 64
+            && name.trim() == name
+            && !name.starts_with('-')
+            && !name.ends_with('.')
+            && !name
+                .chars()
+                .any(|ch| ch.is_control() || r#"\/:*?"<>|;=,+[]`$'"#.contains(ch))
+    }
+
+    #[cfg(not(windows))]
+    {
+        !name.is_empty()
+            && name.len() <= 64
+            && name != "."
+            && name != ".."
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    }
 }
 
 pub fn is_safe_iface_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    #[cfg(windows)]
+    {
+        !name.is_empty()
+            && name.len() <= 128
+            && name.trim() == name
+            && name
+                .bytes()
+                .all(|b| (b.is_ascii_graphic() || b == b' ') && !b";\"'`$\\/".contains(&b))
+    }
+    #[cfg(not(windows))]
+    {
+        !name.is_empty()
+            && name.len() <= 32
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    }
 }
 
 pub fn validate_cidr(input: &str, expect_v6: bool) -> Result<()> {
@@ -585,7 +730,56 @@ dashboard_addr = "127.0.0.1:19097"
         cfg.throne.egress_endpoints = vec!["https://api.ipify.org?format=json".into()];
         assert!(cfg.validate().is_ok());
 
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         assert_eq!(SentinelConfig::default().firewall.interface, "auto");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_interface_aliases_and_portable_data() {
+        assert!(is_safe_username("Jane Doe"));
+        assert!(is_safe_username("Александр"));
+        assert!(!is_safe_username("DOMAIN\\alice"));
+        assert!(!is_safe_username("alice."));
+        for alias in [
+            "auto",
+            "Ethernet 2",
+            "Wi-Fi",
+            "Local Area Connection* 10",
+            "vEthernet (Default Switch)",
+        ] {
+            assert!(is_safe_iface_name(alias));
+        }
+        for alias in [
+            " Ethernet",
+            "Ethernet ",
+            "Ethernet; calc.exe",
+            "a/b",
+            "a\\b",
+            "a\nb",
+        ] {
+            assert!(!is_safe_iface_name(alias));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("config")).unwrap();
+        std::fs::write(dir.path().join(r"config\throne.db"), "").unwrap();
+        let mut cfg = SentinelConfig::default();
+        cfg.throne.app_path = dir.path().join("Throne.exe").to_string_lossy().into();
+        assert_eq!(cfg.resolve_windows_throne_data_dir(), dir.path());
+        cfg.throne.api_key_file = dir
+            .path()
+            .join(r"other\config\api.key")
+            .to_string_lossy()
+            .into();
+        assert_eq!(
+            cfg.resolve_windows_throne_data_dir(),
+            dir.path().join("other")
+        );
+        let expected = std::env::var("THRONE_KEY_FILE")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dir.path().join(r"other\config\api.key"));
+        assert_eq!(cfg.resolve_api_key_file(), expected);
     }
 }

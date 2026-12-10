@@ -1,5 +1,7 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::daemon_ipc::{invoke_elevated_self, is_root, send_control_request};
+use crate::daemon_ipc::send_control_request;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use crate::daemon_ipc::{invoke_elevated_self, is_root};
 use anyhow::{Context, Result, bail};
 #[cfg(target_os = "macos")]
 use sentinel_api::inspect_zip_safe;
@@ -15,6 +17,7 @@ use sentinel_core::{APP_VERSION, SentinelConfig, config::is_safe_username};
 use serde::Serialize;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::Command;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::thread;
@@ -25,6 +28,15 @@ use std::time::{Duration, Instant};
 const ROOT_STAGING_PARENT: &str = "/Library/Application Support/Throne Sentinel/tmp";
 #[cfg(target_os = "linux")]
 const ROOT_STAGING_PARENT: &str = "/var/lib/throne-sentinel/tmp";
+#[cfg(target_os = "windows")]
+const ROOT_STAGING_PARENT: &str = r"C:\ProgramData\Throne Sentinel\tmp";
+
+#[cfg(any(windows, test))]
+#[path = "updater_cmd/staging.rs"]
+mod staging;
+#[cfg(target_os = "windows")]
+#[path = "updater_cmd/windows.rs"]
+mod windows;
 
 #[derive(Debug, Serialize)]
 pub struct CombinedUpdateReport {
@@ -46,9 +58,19 @@ pub fn detect_package_manager_hint(exe_path: &Path) -> Option<&'static str> {
         if cfg!(target_os = "macos") {
             return Some("brew upgrade websanya/tap/throne-sentinel");
         }
+        if cfg!(target_os = "windows") {
+            return Some("winget upgrade websanya.ThroneSentinel");
+        }
         return Some("your system package manager");
     }
     let s = exe_path.to_string_lossy();
+    let windows_path = s.replace('/', "\\").to_ascii_lowercase();
+    if windows_path.contains("\\scoop\\apps\\throne-sentinel\\") {
+        return Some("scoop update throne-sentinel");
+    }
+    if windows_path.contains("\\appdata\\local\\microsoft\\winget\\") {
+        return Some("winget upgrade websanya.ThroneSentinel");
+    }
     if s.starts_with("/opt/homebrew/")
         || s.starts_with("/usr/local/Cellar/")
         || s.starts_with("/home/linuxbrew/")
@@ -61,6 +83,7 @@ pub fn detect_package_manager_hint(exe_path: &Path) -> Option<&'static str> {
     None
 }
 
+#[cfg(not(windows))]
 fn create_private_staging_dir(prefix: &str) -> Result<tempfile::TempDir> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if is_root() {
@@ -102,6 +125,49 @@ fn create_private_staging_dir(prefix: &str) -> Result<tempfile::TempDir> {
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(dir)
+}
+
+#[cfg(windows)]
+struct WindowsStaging {
+    dir: tempfile::TempDir,
+    _update_lock: std::fs::File,
+    _guard: sentinel_core::windows_trust::TrustGuard,
+}
+
+#[cfg(windows)]
+impl WindowsStaging {
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+#[cfg(windows)]
+fn create_private_staging_dir(prefix: &str) -> Result<WindowsStaging> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::{
+        Foundation::GENERIC_WRITE,
+        Storage::FileSystem::{DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT},
+    };
+    let parent = Path::new(ROOT_STAGING_PARENT);
+    let guard = crate::install_windows::ensure_private_staging_parent(parent)?;
+    let update_lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .access_mode(GENERIC_WRITE | DELETE)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(parent.join("update.lock"))
+        .context("acquire exclusive Windows update lock")?;
+    let dir = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(parent)
+        .context("create private Windows staging directory")?;
+    Ok(WindowsStaging {
+        dir,
+        _update_lock: update_lock,
+        _guard: guard,
+    })
 }
 
 fn find_file_recursive(dir: &Path, filename: &str, max_depth: usize) -> Option<PathBuf> {
@@ -318,8 +384,7 @@ pub fn run_check_updates(cfg: &SentinelConfig, json_out: bool) -> Result<()> {
             if r.update_available {
                 // Only inspects path prefix to suggest brew/package-manager upgrade command
                 // nosemgrep: rust.lang.security.current-exe.current-exe
-                if let Ok(exe) = std::env::current_exe() {
-                    let real = std::fs::canonicalize(&exe).unwrap_or(exe);
+                if let Ok(real) = std::env::current_exe().and_then(std::fs::canonicalize) {
                     if let Some(hint) = detect_package_manager_hint(&real) {
                         println!("  upgrade:   {hint}");
                     } else {
@@ -353,7 +418,7 @@ pub fn run_update_throne(
     }
 
     // Swapping system Throne installation and restarting daemon requires elevated privileges
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     if gui_auth && !is_root() {
         let mut args = vec![
             "update-throne".to_string(),
@@ -370,6 +435,10 @@ pub fn run_update_throne(
             println!("{out}");
         }
         return Ok(());
+    }
+    #[cfg(windows)]
+    if !is_root() {
+        bail!("run update-throne as an elevated administrator or use --gui-auth");
     }
     let _ = (gui_auth, config_path);
 
@@ -412,7 +481,10 @@ pub fn run_update_throne(
     }
 
     let tmp_dir = create_private_staging_dir("throne-upgrade-")?;
+    #[cfg(not(windows))]
     let zip_path = tmp_dir.path().join(&asset.name);
+    #[cfg(windows)]
+    let zip_path = tmp_dir.path().join("asset.zip");
     let stage_dir = tmp_dir.path().join("stage");
     std::fs::create_dir_all(&stage_dir)?;
 
@@ -428,13 +500,11 @@ pub fn run_update_throne(
     {
         upgrade_throne_linux(cfg, &zip_path, &stage_dir, &check.latest_version)?;
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    windows::upgrade_throne(cfg, &zip_path, &stage_dir)?;
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        extract_zip_safe(&zip_path, &stage_dir)?;
-        println!(
-            "Extracted release to {}. Automated binary swap for Windows is scheduled for v0.4.",
-            stage_dir.display()
-        );
+        bail!("automated Throne updates are unavailable on this platform");
     }
 
     Ok(())
@@ -1001,6 +1071,7 @@ fn upgrade_throne_linux(
     }
 }
 
+#[cfg(not(windows))]
 fn rollback_swapped_binaries(swapped: &[(PathBuf, PathBuf)]) {
     for (dest, bak) in swapped.iter().rev() {
         if bak.exists() {
@@ -1021,24 +1092,25 @@ pub fn run_self_update(
 
     // Detect package-manager-managed installs (Homebrew, Cargo-packaged, system packages) BEFORE elevating
     // nosemgrep: rust.lang.security.current-exe.current-exe
-    if let Ok(cur_exe) = std::env::current_exe() {
-        let real_exe = std::fs::canonicalize(&cur_exe).unwrap_or(cur_exe);
-        if let Some(hint) = detect_package_manager_hint(&real_exe) {
-            println!(
-                "throne-sentinel ({}) is managed by a package manager. Upgrade with:\n  {hint}",
-                real_exe.display()
-            );
-            return Ok(());
-        }
+    if let Ok(real_exe) = std::env::current_exe().and_then(std::fs::canonicalize)
+        && let Some(hint) = detect_package_manager_hint(&real_exe)
+    {
+        println!(
+            "throne-sentinel ({}) is managed by a package manager. Upgrade with:\n  {hint}",
+            real_exe.display()
+        );
+        return Ok(());
     }
 
     #[cfg(target_os = "macos")]
     let sys_bin_dir = PathBuf::from("/Library/Application Support/Throne Sentinel/bin");
     #[cfg(target_os = "linux")]
     let sys_bin_dir = PathBuf::from("/usr/local/lib/throne-sentinel/bin");
+    #[cfg(target_os = "windows")]
+    let sys_bin_dir = PathBuf::from(r"C:\Program Files\Throne Sentinel\bin");
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if gui_auth && sys_bin_dir.exists() && !is_root() {
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    if gui_auth && (cfg!(windows) || sys_bin_dir.exists()) && !is_root() {
         let mut args = vec![
             "self-update".to_string(),
             "--yes".to_string(),
@@ -1054,6 +1126,10 @@ pub fn run_self_update(
             println!("{out}");
         }
         return Ok(());
+    }
+    #[cfg(windows)]
+    if !is_root() {
+        bail!("run self-update as an elevated administrator or use --gui-auth");
     }
     let _ = (gui_auth, config_path);
 
@@ -1085,16 +1161,37 @@ pub fn run_self_update(
     }
 
     let tmp_dir = create_private_staging_dir("sentinel-selfup-")?;
+    #[cfg(not(windows))]
     let zip_path = tmp_dir.path().join(&asset.name);
+    #[cfg(windows)]
+    let zip_path = tmp_dir.path().join("asset.zip");
     let stage_dir = tmp_dir.path().join("stage");
     let sha = download_verified_asset(&asset, &zip_path, proxy)?;
     println!("Verified SHA-256: {sha}");
     extract_zip_safe(&zip_path, &stage_dir)?;
 
-    let staged_cli = find_file_recursive(&stage_dir, "throne-sentinel", 3)
+    #[cfg(windows)]
+    {
+        windows::self_update(cfg, &stage_dir)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        finish_self_update_unix(cfg, &stage_dir, &check.latest_version, sys_bin_dir)
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn finish_self_update_unix(
+    cfg: &SentinelConfig,
+    stage_dir: &Path,
+    latest_version: &str,
+    sys_bin_dir: PathBuf,
+) -> Result<()> {
+    let staged_cli = find_file_recursive(stage_dir, "throne-sentinel", 3)
         .context("release archive did not contain throne-sentinel binary")?;
-    let staged_daemon = find_file_recursive(&stage_dir, "throne-sentineld", 3);
-    let staged_tray = find_file_recursive(&stage_dir, "throne-sentinel-tray", 3);
+    let staged_daemon = find_file_recursive(stage_dir, "throne-sentineld", 3);
+    let staged_tray = find_file_recursive(stage_dir, "throne-sentinel-tray", 3);
 
     #[cfg(unix)]
     {
@@ -1129,11 +1226,10 @@ pub fn run_self_update(
     let mut target_dirs: Vec<PathBuf> = Vec::new();
     // Canonicalize self binary path to locate installation directory for verified in-place upgrade
     // nosemgrep: rust.lang.security.current-exe.current-exe
-    if let Ok(cur_exe) = std::env::current_exe() {
-        let real = std::fs::canonicalize(&cur_exe).unwrap_or(cur_exe);
-        if let Some(d) = real.parent() {
-            target_dirs.push(d.to_path_buf());
-        }
+    if let Ok(real) = std::env::current_exe().and_then(std::fs::canonicalize)
+        && let Some(d) = real.parent()
+    {
+        target_dirs.push(d.to_path_buf());
     }
     #[cfg(target_os = "macos")]
     {
@@ -1272,7 +1368,7 @@ pub fn run_self_update(
         }
     }
 
-    println!("Updated throne-sentinel to v{}.", check.latest_version);
+    println!("Updated throne-sentinel to v{}.", latest_version);
     Ok(())
 }
 
@@ -1304,6 +1400,24 @@ mod tests {
                     "/Library/Application Support/Throne Sentinel/bin/throne-sentinel"
                 )),
                 None
+            );
+        }
+    }
+
+    #[test]
+    fn detects_windows_package_paths() {
+        if !cfg!(feature = "packaged") {
+            assert_eq!(
+                detect_package_manager_hint(Path::new(
+                    r"C:\Users\alice\scoop\apps\throne-sentinel\current\throne-sentinel.exe"
+                )),
+                Some("scoop update throne-sentinel")
+            );
+            assert_eq!(
+                detect_package_manager_hint(Path::new(
+                    r"C:\Users\alice\AppData\Local\Microsoft\WinGet\Packages\throne-sentinel.exe"
+                )),
+                Some("winget upgrade websanya.ThroneSentinel")
             );
         }
     }

@@ -15,7 +15,6 @@ anyhow.workspace = true
 arboard.workspace = true
 clap.workspace = true
 muda.workspace = true
-open.workspace = true
 rand.workspace = true
 hex.workspace = true
 sentinel-api.workspace = true
@@ -26,6 +25,18 @@ subtle.workspace = true
 tao.workspace = true
 tiny_http.workspace = true
 tray-icon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+open.workspace = true
 
 [dev-dependencies]
 ureq.workspace = true

@@ -1,14 +1,20 @@
 #[cfg(unix)]
 use anyhow::Context;
+#[cfg(target_os = "windows")]
+mod windows_pipe;
+#[cfg(target_os = "windows")]
+mod windows_svc;
 use anyhow::Result;
 use clap::Parser;
 use sentinel_api::ThroneClient;
 use sentinel_core::{
     APP_VERSION, ControlRequest, ControlResponse, DaemonStatus, SentinelConfig, ipc::unix_now,
 };
-use sentinel_fw::{FirewallBackend, create_platform_backend};
+use sentinel_fw::{FirewallBackend, create_platform_backend_for_config};
 #[cfg(unix)]
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
+#[cfg(any(unix, target_os = "windows"))]
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "windows"))]
 use std::process::Command;
@@ -18,9 +24,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "windows"))]
 const MAX_CONTROL_REQ_BYTES: usize = 8 * 1024;
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "windows"))]
 const MAX_CONTROL_CONNS: usize = 16;
 
 #[derive(Debug, Parser)]
@@ -33,6 +39,14 @@ struct Args {
     /// Dry-run: print rendered firewall rules and exit
     #[arg(long)]
     print_rules: bool,
+
+    #[cfg(target_os = "windows")]
+    #[arg(long, conflicts_with = "run_throne_service")]
+    service: bool,
+
+    #[cfg(target_os = "windows")]
+    #[arg(long)]
+    run_throne_service: bool,
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -228,7 +242,22 @@ fn write_status_atomic(path_str: &str, status: &DaemonStatus) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
     }
+    #[cfg(target_os = "windows")]
+    {
+        for attempt in 0..5 {
+            match std::fs::rename(&tmp, path) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && attempt < 4 => {
+                    thread::sleep(Duration::from_millis(15));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        unreachable!();
+    }
+    #[cfg(not(target_os = "windows"))]
     std::fs::rename(&tmp, path)?;
+    #[cfg(not(target_os = "windows"))]
     Ok(())
 }
 
@@ -264,7 +293,7 @@ fn restart_throne_service() -> Result<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        anyhow::bail!("Windows service restart is scheduled for v0.3")
+        windows_svc::restart_throne_service()
     }
 }
 
@@ -411,9 +440,14 @@ fn handle_request(
         }
         ControlRequest::ReloadConfig => {
             let path = lock_state(state).cfg_path.clone();
-            match SentinelConfig::load_for_daemon(path.as_deref()) {
+            #[cfg(target_os = "windows")]
+            let loaded = windows_svc::load_service_config(path.as_deref());
+            #[cfg(not(target_os = "windows"))]
+            let loaded = SentinelConfig::load_for_daemon(path.as_deref());
+            match loaded {
                 Ok(new_cfg) => {
                     let mut guard = lock_state(state);
+                    guard.fw.update_throne_app_path(&new_cfg.throne.app_path);
                     guard.cfg = new_cfg;
                     let (st, _, fw_res) = guard.reconcile_locked(unix_now());
                     match fw_res {
@@ -507,7 +541,7 @@ fn check_peer_uid(stream: &std::os::unix::net::UnixStream, expected_uid: u32) ->
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "windows"))]
 fn read_bounded_line<R: Read>(reader: R, max_bytes: usize) -> Result<Option<String>> {
     let mut limited = BufReader::new(reader.take((max_bytes + 1) as u64));
     let mut line = String::new();
@@ -604,8 +638,12 @@ fn start_unix_control_server(
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    #[cfg(target_os = "windows")]
+    if args.service || args.run_throne_service {
+        return windows_svc::dispatch(args.config, args.run_throne_service);
+    }
     let cfg = SentinelConfig::load_for_daemon(args.config.as_deref())?;
-    let fw = create_platform_backend();
+    let fw = create_platform_backend_for_config(&cfg);
 
     if args.print_rules {
         print!("{}", fw.render_rules(&cfg.firewall, false));
@@ -613,7 +651,6 @@ fn main() -> Result<()> {
     }
 
     let poll_secs = cfg.sentinel.poll_interval_secs;
-    #[cfg(unix)]
     let socket_path = cfg.sentinel.control_socket.clone();
     let initial_status = DaemonStatus {
         at: unix_now(),
@@ -648,6 +685,10 @@ fn main() -> Result<()> {
 
     #[cfg(unix)]
     start_unix_control_server(socket_path, Arc::clone(&state), Arc::clone(&hook), 0)?;
+
+    #[cfg(target_os = "windows")]
+    let _stop =
+        windows_svc::start_console_pipe(socket_path, Arc::clone(&state), Arc::clone(&hook))?;
 
     eprintln!("[sentineld] v{APP_VERSION} running (poll={}s)", poll_secs);
     loop {
@@ -1035,5 +1076,126 @@ mod tests {
         let final_resp = handle_request(&state, hook.as_ref(), ControlRequest::Lock);
         assert!(final_resp.ok);
         assert!(final_resp.status.unwrap().fallback_active);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn live_windows_pipe_requests_and_connection_limit() {
+        use std::{
+            fs::{File, OpenOptions},
+            io::{BufRead, BufReader, Write},
+            os::windows::ffi::OsStrExt,
+            sync::atomic::Ordering,
+            time::Instant,
+        };
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::{
+                Pipes::WaitNamedPipeW,
+                Threading::{CreateEventW, SetEvent},
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let harness = make_test_state_full(dir.path(), Duration::ZERO);
+        let name = format!(
+            r"\\.\pipe\throne-sentinel-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        // SAFETY: Null attributes and name create an unnamed event.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let stop = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        assert!(!stop.is_null());
+        let (listener, active_conns) = windows_pipe::start_windows_control_server_with_sddl(
+            name.clone(),
+            harness.state,
+            harness.hook,
+            stop,
+            None,
+        )
+        .unwrap();
+        let open = || -> File {
+            let wide: Vec<u16> = std::ffi::OsStr::new(&name)
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
+            // SAFETY: Name is NUL terminated; waiting is bounded.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            assert_ne!(unsafe { WaitNamedPipeW(wide.as_ptr(), 3000) }, 0);
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&name)
+                .unwrap()
+        };
+        let request = |payload: &[u8]| -> ControlResponse {
+            let mut pipe = open();
+            pipe.write_all(payload).unwrap();
+            let mut line = String::new();
+            BufReader::new(pipe).read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap()
+        };
+        assert_eq!(request(b"{\"cmd\":\"ping\"}\n").message, "pong");
+        let mut disconnected = open();
+        disconnected.write_all(b"{\"cmd\":\"ping\"}\n").unwrap();
+        drop(disconnected);
+        assert_eq!(request(b"{\"cmd\":\"ping\"}\n").message, "pong");
+        assert!(request(b"{\"cmd\":\"status\"}\n").status.is_some());
+        assert!(
+            request(&vec![b'x'; MAX_CONTROL_REQ_BYTES + 1])
+                .message
+                .contains("byte limit")
+        );
+        let wait_for_active = |expected| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let actual = active_conns.load(Ordering::Acquire);
+                if actual == expected {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "expected {expected} active control connections, found {actual}"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for_active(0);
+        let held: Vec<File> = (0..MAX_CONTROL_CONNS).map(|_| open()).collect();
+        wait_for_active(MAX_CONTROL_CONNS);
+        for _ in 0..4 {
+            let mut pipe = open();
+            let mut line = String::new();
+            BufReader::new(&mut pipe).read_line(&mut line).unwrap();
+            let response: ControlResponse = serde_json::from_str(&line).unwrap();
+            assert!(
+                response.message.contains("too many concurrent"),
+                "unexpected response: {response:?}"
+            );
+        }
+        let stalled: Vec<File> = (0..16).map(|_| open()).collect();
+        thread::sleep(Duration::from_millis(100));
+        drop(stalled);
+        drop(held);
+        assert!((0..50).any(|_| {
+            let pong = request(b"{\"cmd\":\"ping\"}\n").message == "pong";
+            if !pong {
+                thread::sleep(Duration::from_millis(100));
+            }
+            pong
+        }));
+        // SAFETY: Event remains alive until the listener exits.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            SetEvent(stop);
+        }
+        listener.join().unwrap();
+        // SAFETY: Listener no longer uses this event.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            CloseHandle(stop);
+        }
     }
 }

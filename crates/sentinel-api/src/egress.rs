@@ -74,7 +74,47 @@ pub fn has_default_route() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        true
+        use std::{ptr, slice};
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            FreeMibTable, GetIfTable2, GetIpForwardTable2, IF_TYPE_SOFTWARE_LOOPBACK, MIB_IF_ROW2,
+            MIB_IPFORWARD_ROW2,
+        };
+        use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+        use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC};
+        let mut routes = ptr::null_mut();
+        let mut interfaces = ptr::null_mut();
+        // SAFETY: IP Helper supplies valid tables on success; each is freed exactly once.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            if GetIpForwardTable2(AF_UNSPEC, &mut routes) != 0 || routes.is_null() {
+                return false;
+            }
+            if GetIfTable2(&mut interfaces) != 0 || interfaces.is_null() {
+                FreeMibTable(routes.cast());
+                return false;
+            }
+            let routes_slice = slice::from_raw_parts(
+                ptr::addr_of!((*routes).Table).cast::<MIB_IPFORWARD_ROW2>(),
+                (*routes).NumEntries as usize,
+            );
+            let interface_slice = slice::from_raw_parts(
+                ptr::addr_of!((*interfaces).Table).cast::<MIB_IF_ROW2>(),
+                (*interfaces).NumEntries as usize,
+            );
+            let found = routes_slice.iter().any(|route| {
+                let family = route.DestinationPrefix.Prefix.si_family;
+                route.DestinationPrefix.PrefixLength == 0
+                    && (family == AF_INET || family == AF_INET6)
+                    && interface_slice.iter().any(|iface| {
+                        iface.InterfaceIndex == route.InterfaceIndex
+                            && iface.OperStatus == IfOperStatusUp
+                            && iface.Type != IF_TYPE_SOFTWARE_LOOPBACK
+                    })
+            });
+            FreeMibTable(interfaces.cast());
+            FreeMibTable(routes.cast());
+            found
+        }
     }
 }
 

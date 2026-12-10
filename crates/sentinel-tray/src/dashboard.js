@@ -262,7 +262,7 @@
       } else if (s.daemon_installed === false) {
         gc.replaceChildren(
           kvRow('Status', pill('warn', 'NOT INSTALLED')),
-          kvRow('Hint', el('span', 'mono', 'sudo throne-sentinel install'))
+          kvRow('Hint', el('span', 'mono', 'throne-sentinel install'))
         );
       } else {
         gc.replaceChildren(
