@@ -2,18 +2,26 @@
 
 `throne-sentinel` runs as a split-privilege control plane around `Throne --headless`. It keeps the network kill switch fail closed even if Throne crashes, restarts, or boots after the OS network stack, while keeping day-to-day UI and CLI operations unprivileged.
 
-Version `v0.3.0` ships with macOS PF and Linux `nftables` backends. On Linux, the daemon runs under `systemd` and applies `table inet throne_sentinel` with an output policy of `drop`. Desktop actions elevate through `polkit`. See the [Linux setup and firewall guide](linux-nftables.md).
+Version `v0.4.0` supports all three platforms (3/3).
+
+| Platform | Firewall | Service manager | Privileged control |
+|---|---|---|---|
+| macOS 13+ | PF | `launchd` | Unix socket, Touch ID or admin prompt |
+| Linux | `nftables` | `systemd` | Unix socket, Polkit |
+| Windows 10/11 (x64, ARM64) | WFP | Windows Services | Named pipe, UAC |
+
+On Linux, the daemon applies `table inet throne_sentinel` with an output policy of `drop`. See the [Linux setup and firewall guide](linux-nftables.md).
 
 ## Workspace layout
 
 The Rust workspace (`edition = "2024"`, MSRV `1.90`) is split into three libraries and three binaries:
 
-- `crates/sentinel-core`: configuration schema, TOML layered loader, input validation (interface names, usernames, CIDRs, HTTPS egress endpoints), SemVer comparison, and Unix socket IPC types (`DaemonStatus`, `ControlRequest`, `ControlResponse`).
+- `crates/sentinel-core` defines configuration, layered TOML loading, input validation, SemVer comparison, and shared IPC types (`DaemonStatus`, `ControlRequest`, `ControlResponse`).
 - `crates/sentinel-api`: native Throne API v1 encrypted TCP client, live `inbound` proxy address resolution, ordered HTTPS egress prober, and fail-closed GitHub release downloader with SHA-256 verification and zip safety checks.
-- `crates/sentinel-fw` defines `FirewallBackend` and provides `MacosPfBackend`, `LinuxNftBackend` (`linux-nftables`), and a stub `WindowsWfpBackend`.
-- `crates/sentinel-daemon` (`throne-sentineld`) reconciles firewall rules every `poll_interval_secs`, manages timed bypasses and indefinite DIRECT pauses, and serves the root-only control socket.
-- `crates/sentinel-cli` (`throne-sentinel`) handles operator commands, desktop elevation (`--gui-auth`), installation through LaunchDaemon or systemd, mode switching, and atomic updates.
-- `crates/sentinel-tray` (`throne-sentinel-tray`) runs unprivileged in the macOS menu bar or Linux system tray and serves the loopback Battle-Card Web UI (`tiny_http`).
+- `crates/sentinel-fw` defines `FirewallBackend` and provides `MacosPfBackend`, `LinuxNftBackend` (`linux-nftables`), and `WindowsWfpBackend` (`windows-wfp`).
+- `crates/sentinel-daemon` (`throne-sentineld`) reconciles firewall rules every `poll_interval_secs`, manages timed bypasses and indefinite DIRECT pauses, and serves privileged requests over a Unix socket or Windows named pipe.
+- `crates/sentinel-cli` (`throne-sentinel`) handles operator commands, desktop elevation (`--gui-auth`), service installation, mode switching, and updates.
+- `crates/sentinel-tray` (`throne-sentinel-tray`) runs unprivileged in the macOS menu bar or the Linux or Windows system tray and serves the loopback Battle-Card Web UI (`tiny_http`).
 
 ## macOS process and privilege boundaries
 
@@ -95,7 +103,17 @@ Before reading `extra_rules_file` or executing `dynamic_rules_command`, `throne-
 
 The command runs directly via `Command::new(path)` with no shell, a 3-second wall-clock timeout (process killed on expiry), and a 64 KiB stdout cap. Printed rules are syntax-checked with `pfctl -nv -o none` before loading. Any validation error, timeout, oversized output, non-zero exit, or empty stdout flushes `000.throne-sentinel-coexistence` rather than leaving stale exceptions behind.
 
-## Daemon control socket and lock ordering
+## Windows services, firewall, and control pipe
+
+The Service Control Manager (SCM) starts `ThroneSentinel` after BFE. The optional `ThroneHeadless` service depends on `ThroneSentinel` and `Tcpip`. It runs `Throne.exe --headless` as LocalSystem inside a Job Object with `KILL_ON_JOB_CLOSE`.
+
+`WindowsWfpBackend` calls WFP through `windows-sys` 0.61. It uses persistent filters in a dedicated sublayer on `ALE_AUTH_CONNECT_V4/V6`, with default deny at weight 1. Separate boot-time filters guard traffic until BFE starts. The daemon reconnects to BFE and repairs missing or modified rules in a transaction. With `firewall.interface = "auto"`, IP Helper tracks the physical WAN interface.
+
+The control pipe `\\.\pipe\throne-sentineld` grants access to LocalSystem and built-in administrators through the protected DACL `D:P(A;;GA;;;SY)(A;;GA;;;BA)`. `PIPE_REJECT_REMOTE_CLIENTS` limits the pipe to local clients. Privileged tray actions invoke the CLI with `--gui-auth`. The CLI calls `ShellExecuteExW` with `runas` to prompt for UAC. It strips the verbatim disk prefix from the executable path and quotes arguments for `CommandLineToArgvW` parsing. The elevated CLI sends guard control requests over the pipe and manages services through SCM.
+
+For installation, filter ordering, and recovery commands, see the [Windows setup guide](windows-wfp.md).
+
+## Unix control socket and lock ordering
 
 `throne-sentineld` listens on `/var/run/throne-sentineld.sock` (`0600`). For each connection, it verifies peer UID `0` via `getpeereid` on macOS/BSD (`SO_PEERCRED` on Linux), caps concurrent handlers at 16, and caps request lines at 8 KiB.
 
@@ -129,7 +147,7 @@ The server enforces:
 
 ## Atomic updater and compatibility contract
 
-Both `update-throne` and `self-update` require HTTPS downloads, verify SHA-256 against the GitHub release digest or `SHA256SUMS.txt` (failing closed if no hash is published), enforce download and zip expansion limits, reject zip-slip paths and symlinks, and stage files under a root-owned `0700` directory.
+Both `update-throne` and `self-update` require HTTPS downloads and a matching SHA-256 from the GitHub release digest or `SHA256SUMS.txt`. They enforce download and ZIP expansion limits and reject zip-slip paths and symlinks. On Unix they use private staging directories. On Windows they check path and ACL trust and reject device names and alternate data streams in ZIP entries.
 
 During `update-throne` on macOS:
 
@@ -140,9 +158,8 @@ During `update-throne` on macOS:
 
 When `throne-sentinel` is compiled with `--features packaged` (used by Homebrew) or runs from a package manager prefix (`/opt/homebrew/`, `/usr/local/Cellar/`, `/usr/bin/`), `self-update` refuses to overwrite managed files and prints the package manager upgrade command instead.
 
-## Platform roadmap
+On Windows, `self-update` renames installed executables to `.prev.<PID>` before replacement. `update-throne` stages and swaps the Throne directory. Both attempt to restore the previous installation if the swap or subsequent verification fails.
 
-- `v0.2.0`: macOS production release (dynamic `auto` WAN tracking, Throne upgrade contract verification, layered config isolation, configurable `default_group`, dynamic inbound proxy port, egress fallbacks, prebuilt Homebrew tap packages).
-- `v0.3.0` ships the Linux `nftables` backend, `systemd` services, `polkit` elevation, `.deb` packages, and an RPM spec.
-- `v0.4.0`: Windows backend (Windows Filtering Platform callouts, Windows Service, UAC elevation, WinGet/Scoop packages).
-- `v1.0.0`: Native `gpui` desktop window replacing the temporary localhost Battle-Card web UI, signed/notarized installers, and full 3-OS release parity.
+## Roadmap
+
+Version `v1.0.0` is planned to replace the localhost Battle-Card with a native `gpui` window and ship signed installers.

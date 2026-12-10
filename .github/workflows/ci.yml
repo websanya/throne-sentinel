@@ -138,6 +138,6 @@ jobs:
           cat /tmp/sentinel.nft
           sudo nft -c -f /tmp/sentinel.nft
           cargo build --release -p sentinel-cli --features packaged --locked
-          packaging/linux/build-deb.sh 0.3.0-ci amd64 target/release /tmp/deb-out
-          dpkg-deb --info /tmp/deb-out/throne-sentinel_0.3.0-ci_amd64.deb
-          dpkg-deb --contents /tmp/deb-out/throne-sentinel_0.3.0-ci_amd64.deb
+          packaging/linux/build-deb.sh 0.4.0-ci amd64 target/release /tmp/deb-out
+          dpkg-deb --info /tmp/deb-out/throne-sentinel_0.4.0-ci_amd64.deb
+          dpkg-deb --contents /tmp/deb-out/throne-sentinel_0.4.0-ci_amd64.deb

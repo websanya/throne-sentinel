@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>throne-sentinel для Throne headless на macOS и Linux</title>
-  <meta name="description" content="Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256.">
+  <title>throne-sentinel для Throne headless на macOS, Linux и Windows</title>
+  <meta name="description" content="Резервный файрвол для Throne headless на macOS, Linux и Windows (PF, nftables и WFP). В составе трей, локальный Battle-Card, CLI и проверка обновлений.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f4ede0" id="meta-theme-color">
 
@@ -25,20 +25,20 @@
   <meta property="og:site_name" content="websanya Open Source">
   <meta property="og:locale" content="ru_RU">
   <meta property="og:locale:alternate" content="en_US">
-  <meta property="og:title" content="throne-sentinel для Throne headless на macOS и Linux">
-  <meta property="og:description" content="Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256.">
+  <meta property="og:title" content="throne-sentinel для Throne headless на macOS, Linux и Windows">
+  <meta property="og:description" content="Резервный файрвол для Throne headless на macOS, Linux и Windows (PF, nftables и WFP). В составе трей, локальный Battle-Card, CLI и проверка обновлений.">
   <meta property="og:url" content="https://websanya.github.io/throne-sentinel/ru/">
   <meta property="og:image" content="https://websanya.github.io/throne-sentinel/og-image-ru.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="throne-sentinel: fail-closed PF-страж для macOS и вывод статуса CLI">
+  <meta property="og:image:alt" content="Резервный файрвол PF на macOS и вывод статуса throne-sentinel">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="throne-sentinel для Throne headless на macOS и Linux">
-  <meta name="twitter:description" content="Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256.">
+  <meta name="twitter:title" content="throne-sentinel для Throne headless на macOS, Linux и Windows">
+  <meta name="twitter:description" content="Резервный файрвол для Throne headless на macOS, Linux и Windows (PF, nftables и WFP). В составе трей, локальный Battle-Card, CLI и проверка обновлений.">
   <meta name="twitter:image" content="https://websanya.github.io/throne-sentinel/og-image-ru.png">
-  <meta name="twitter:image:alt" content="throne-sentinel: fail-closed PF-страж для macOS и вывод статуса CLI">
+  <meta name="twitter:image:alt" content="Резервный файрвол PF на macOS и вывод статуса throne-sentinel">
 
   <link rel="icon" href="../favicon.ico" sizes="32x32">
   <link rel="icon" type="image/png" sizes="48x48" href="../favicon-48x48.png">
@@ -92,8 +92,8 @@
       "@type": "WebPage",
       "@id": "https://websanya.github.io/throne-sentinel/ru/#webpage",
       "url": "https://websanya.github.io/throne-sentinel/ru/",
-      "name": "throne-sentinel для Throne headless на macOS и Linux",
-      "description": "Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256.",
+      "name": "throne-sentinel для Throne headless на macOS, Linux и Windows",
+      "description": "Резервный файрвол для Throne headless на macOS, Linux и Windows (PF, nftables и WFP). В составе трей, локальный Battle-Card, CLI и проверка обновлений.",
       "inLanguage": "ru",
       "isPartOf": {
         "@id": "https://websanya.github.io/#website"
@@ -127,27 +127,29 @@
       ],
       "@id": "https://websanya.github.io/throne-sentinel/#software",
       "name": "throne-sentinel",
-      "description": "Резервный файрвол для Throne headless на macOS и Linux (PF и nftables). В составе трей, локальный Battle-Card, CLI и обновления с проверкой SHA-256.",
+      "description": "Резервный файрвол для Throne headless на macOS, Linux и Windows (PF, nftables и WFP). В составе трей, локальный Battle-Card, CLI и проверка обновлений.",
       "url": "https://websanya.github.io/throne-sentinel/ru/",
       "codeRepository": "https://github.com/websanya/throne-sentinel",
       "programmingLanguage": "Rust",
-      "operatingSystem": "macOS, Linux",
+      "operatingSystem": "macOS 13+, Linux (nftables + systemd), Windows 10/11 (x64, ARM64)",
       "applicationCategory": "SecurityApplication",
-      "softwareVersion": "0.3.0",
+      "softwareVersion": "0.4.0",
       "datePublished": "2026-12-09",
       "dateModified": "2026-12-10",
       "license": "https://opensource.org/license/mit",
-      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip",
+      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0",
+      "releaseNotes": "https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0",
       "installUrl": "https://github.com/websanya/homebrew-tap",
-      "softwareRequirements": "macOS 13+ или Linux с nftables и systemd. Throne 1.4.6+ с включенным локальным API.",
+      "softwareRequirements": "macOS 13+, Linux с nftables и systemd или Windows 10/11 (x64, ARM64). Throne 1.4.6+ с включенным локальным API.",
       "softwareHelp": "https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md",
       "featureList": [
         "Fail-closed демон резервной защиты macOS PF (com.apple/001.throne-sentinel-fallback)",
         "Резервная защита Linux через nftables (table inet throne_sentinel), systemd и polkit",
+        "Резервная защита WFP на Windows, службы Windows, IPC через именованный канал и UAC",
         "Автоопределение активного физического WAN-интерфейса (firewall.interface = auto)",
         "Нативный Rust-клиент Throne API v1 (HMAC-SHA256 и ChaCha20-Poly1305)",
         "Глубокая проверка Anti-TSPU с обнаружением зависаний Fake-Green",
-        "Меню-бар macOS, системный трей Linux и локальный Battle-Card (127.0.0.1:9097)",
+        "Меню-бар macOS, системный трей Linux и Windows, локальный Battle-Card (127.0.0.1:9097)",
         "Fail-closed апдейтер с проверкой SHA-256, контракта Throne и автоматическим откатом",
         "Совместимость с корпоративными VPN через root-проверяемые статические и динамические хуки PF"
       ],
@@ -200,7 +202,7 @@
           "name": "Как отключить все службы и вернуть обычный прямой интернет?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Выполните sudo throne-sentinel stop, чтобы остановить службы и снять резервные правила файрвола. Команда sudo throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок и оставляет программу установленной."
+            "text": "Команда throne-sentinel stop останавливает службы и снимает резервные правила файрвола. Команда throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок. В Windows запустите PowerShell от имени администратора. На macOS и Linux добавьте sudo перед командой."
           }
         }
       ]
@@ -221,7 +223,7 @@
       <nav class="nav-links" aria-label="Primary">
           <a href="#components">Компоненты</a>
           <a href="#install">Установка</a>
-          <a href="#roadmap">План</a>
+          <a href="#platforms">Платформы</a>
           <a href="#faq">Вопросы</a>
       </nav>
       <div class="controls">
@@ -247,9 +249,9 @@
       </nav>
 
       <section class="hero">
-        <span class="eyebrow">macOS · Linux · v0.3.0</span>
+        <span class="eyebrow">v0.4.0 · macOS · Linux · Windows</span>
         <h1>Fail-closed страж и контроллер для Throne headless</h1>
-        <p class="lead">При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила в PF на macOS и в nftables на Linux и отслеживает активный WAN-интерфейс. Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card.</p>
+        <p class="lead">При падении Throne трафик может уйти мимо туннеля. throne-sentinel держит резервные правила в PF на macOS, nftables на Linux и WFP на Windows. Проверить состояние защиты и сменить профиль можно из трея или локального Battle-Card.</p>
         <div class="pill-row">
           <span class="pill pill-jade">3 бинарника на Rust</span>
           <span class="pill">Без Electron</span>
@@ -263,39 +265,40 @@
         </div>
         <figure class="hero-figure">
           <img src="../assets/sentinel-overview-ru.webp" alt="Схема разделения привилегий и стека якорей macOS Packet Filter в throne-sentinel" width="1280" height="720" fetchpriority="high">
-          <figcaption>Разделение привилегий на macOS: непривилегированные трей и CLI общаются с Throne API v1, а root-демон throne-sentineld держит резервный якорь 001.throne-sentinel-fallback.</figcaption>
+          <figcaption>На macOS трей и CLI обращаются к Throne API v1 без повышения прав. Демон throne-sentineld держит резервный якорь 001.throne-sentinel-fallback.</figcaption>
         </figure>
       </section>
 
       <section id="components">
         <h2>Три небольших бинарника и четкая граница привилегий</h2>
-        <p class="section-intro">Повседневное управление туннелем работает без прав администратора. Для bypass, смены режима и обновления CLI запрашивает Touch ID или подтверждение администратора на macOS и использует polkit на Linux.</p>
+        <p class="section-intro">Для повседневного управления туннелем права администратора не нужны. Для обхода защиты, смены режима и обновлений CLI повышает права через Touch ID или диалог администратора на macOS, Polkit на Linux или UAC на Windows.</p>
         <div class="card-grid">
         <article class="card">
           <span class="card-tag">Привилегированный демон</span>
           <h3><code>throne-sentineld</code></h3>
-          <p>Держит резервный якорь PF на macOS и отдельную таблицу nftables с политикой drop для исходящего трафика на Linux. Отслеживает активный WAN-интерфейс, возвращает защиту после временного bypass и проверяет права клиента при подключении к root-сокету.</p>
+          <p>Держит якорь PF на macOS, отдельную таблицу nftables на Linux и постоянные и загрузочные фильтры WFP на Windows. Отслеживает физический WAN-интерфейс и восстанавливает защиту после временного обхода. Для привилегированных команд использует Unix-сокет или именованный канал Windows.</p>
         </article>
         <article class="card">
           <span class="card-tag">CLI и обновления</span>
           <h3><code>throne-sentinel</code></h3>
-          <p>Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением зависаний Fake-Green), переключает режимы GUI и headless без утечек и обновляет Throne со сверкой SHA-256, проверкой контракта и автоматическим откатом .prev.</p>
+          <p>Говорит с Throne API v1 напрямую по шифрованному localhost TCP (HMAC-SHA256 и ChaCha20-Poly1305) без зависимости от thronectl. Запускает Anti-TSPU проверку (пинг, внешний IP, скорость с обнаружением зависаний Fake-Green) и переключает режимы GUI и headless. Перед обновлением сверяет SHA-256. Если проверка после установки выявит сбой, CLI может откатить обновление.</p>
         </article>
         <article class="card">
-          <span class="card-tag">Интерфейс без прав root</span>
+          <span class="card-tag">Интерфейс без прав администратора</span>
           <h3><code>throne-sentinel-tray</code></h3>
-          <p>Работает в меню-баре macOS или системном трее Linux. Battle-Card открывается на 127.0.0.1:9097 и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет сессионный токен, Host и Origin и применяет строгий CSP.</p>
+          <p>Работает в меню-баре macOS и системном трее Linux и Windows. Battle-Card открывается на 127.0.0.1:9097 и использует те же действия, подписи и состояния, что и меню. Веб-интерфейс проверяет сессионный токен, Host и Origin и применяет строгий CSP.</p>
         </article>
         </div>
       </section>
 
       <section id="install">
-        <h2>Установка на macOS и Linux</h2>
-        <p class="section-intro">(&#x27;На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.&#x27;,)</p>
+        <h2>Установка на macOS, Linux и Windows</h2>
+        <p class="section-intro">(&#x27;На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows скачайте ZIP-архив. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.&#x27;,)</p>
         <div class="panel">
-          <div class="tablist" role="tablist" aria-label="Установка на macOS и Linux">
+          <div class="tablist" role="tablist" aria-label="Установка на macOS, Linux и Windows" hidden>
           <button type="button" class="tab-btn" role="tab" id="tab-homebrew" aria-controls="panel-homebrew" aria-selected="true" tabindex="0">Homebrew (macOS)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-deb" aria-controls="panel-deb" aria-selected="false" tabindex="-1">Debian / Ubuntu (.deb)</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows (ZIP)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false" tabindex="-1">Архив (macOS)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-source" aria-controls="panel-source" aria-selected="false" tabindex="-1">Сборка из исходников (macOS)</button>
           </div>
@@ -312,37 +315,50 @@ sudo throne-sentinel verify</code></pre>
           </div>
           <p class="section-intro">Обновляйте пакет командой brew upgrade websanya/tap/throne-sentinel.</p>
         </div>
-        <div class="tab-panel" role="tabpanel" id="panel-deb" aria-labelledby="tab-deb" hidden>
+        <div class="tab-panel" role="tabpanel" id="panel-deb" aria-labelledby="tab-deb">
           <div class="code-block">
             <div class="code-bar">
               <span>Debian / Ubuntu (.deb)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-deb">Копировать</button>
             </div>
-            <pre><code id="code-install-deb">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel_0.3.0_amd64.deb &amp;&amp;
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt &amp;&amp;
-deb_checksum=$(awk &#x27;$2 == &quot;throne-sentinel_0.3.0_amd64.deb&quot;&#x27; SHA256SUMS.txt) &amp;&amp;
+            <pre><code id="code-install-deb">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel_0.4.0_amd64.deb &amp;&amp;
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt &amp;&amp;
+deb_checksum=$(awk &#x27;$2 == &quot;throne-sentinel_0.4.0_amd64.deb&quot;&#x27; SHA256SUMS.txt) &amp;&amp;
 [ -n &quot;$deb_checksum&quot; ] &amp;&amp; printf &#x27;%s\n&#x27; &quot;$deb_checksum&quot; | sha256sum -c - &amp;&amp;
-sudo apt install ./throne-sentinel_0.3.0_amd64.deb &amp;&amp;
+sudo apt install ./throne-sentinel_0.4.0_amd64.deb &amp;&amp;
 sudoedit /etc/throne-sentinel/config.toml &amp;&amp;
 sudo systemctl enable --now throne-sentineld.service &amp;&amp;
 throne-sentinel verify</code></pre>
           </div>
           <p class="section-intro">В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.</p>
         </div>
-        <div class="tab-panel" role="tabpanel" id="panel-releases" aria-labelledby="tab-releases" hidden>
+        <div class="tab-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows">
+          <p class="section-intro">Скачайте ZIP для x64 (amd64) или ARM64 и перед распаковкой сверьте SHA-256 по SHA256SUMS.txt. Запустите Throne с включенным локальным API и откройте PowerShell от имени администратора в каталоге с распакованными файлами.</p>
+          <p class="section-intro"><a href="https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0">Релиз v0.4.0</a> · <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md">Руководство для Windows</a></p>
+          <p class="section-intro">Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Тесты Windows запускаются в CI на windows-latest. Результатов проверки на физических ПК с Windows пока нет.</p>
+          <div class="code-block">
+            <div class="code-bar">
+              <span>Windows (ZIP)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-windows">Копировать</button>
+            </div>
+            <pre><code id="code-install-windows">.\throne-sentinel.exe install
+.\throne-sentinel.exe verify</code></pre>
+          </div>
+        </div>
+        <div class="tab-panel" role="tabpanel" id="panel-releases" aria-labelledby="tab-releases">
           <div class="code-block">
             <div class="code-bar">
               <span>Архив (macOS)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-releases">Копировать</button>
             </div>
-            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/throne-sentinel-v0.3.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.3.0/SHA256SUMS.txt
+            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel-v0.4.0-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*</code></pre>
           </div>
           <p class="section-intro">Если скачали архив в браузере, сверьте контрольную сумму перед снятием атрибута карантина macOS.</p>
         </div>
-        <div class="tab-panel" role="tabpanel" id="panel-source" aria-labelledby="tab-source" hidden>
+        <div class="tab-panel" role="tabpanel" id="panel-source" aria-labelledby="tab-source">
           <div class="code-block">
             <div class="code-bar">
               <span>Сборка из исходников (macOS)</span>
@@ -360,7 +376,7 @@ sudo ~/.local/bin/throne-sentinel install --with-headless</code></pre>
 
       <section id="cli">
         <h2>Основные команды и быстрый возврат в прямой интернет</h2>
-        <p class="section-intro">При проблемах с captive-порталом или локальной сетью можно одной командой временно открыть прямой доступ или полностью выгрузить все фоновые службы.</p>
+        <p class="section-intro">В Windows выполняйте команды управления службами в PowerShell от имени администратора. На macOS и Linux добавьте sudo перед командой.</p>
         <div class="code-block">
           <div class="code-bar">
             <span>CLI</span>
@@ -371,14 +387,14 @@ throne-sentinel connect best --group 1 # Подключить профиль с 
 throne-sentinel test --kind deep       # Проверка Anti-TSPU без разрыва туннеля (пинг + IP + скорость)
 throne-sentinel bypass 5               # Пауза стража на 5 минут с автовозвратом в fail-closed
 throne-sentinel mode gui               # Переключиться на оконный Throne
-sudo throne-sentinel stop              # Остановить службы и снять резервные правила
-sudo throne-sentinel uninstall         # Удалить автономную установку</code></pre>
+throne-sentinel stop                   # Остановить службы и снять резервные правила
+throne-sentinel uninstall              # Удалить автономную установку</code></pre>
         </div>
       </section>
 
       <section id="coexistence">
         <h2>Совместимость с корпоративным VPN и слоевой конфиг</h2>
-        <p class="section-intro">Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS и в /etc/throne-sentinel/config.toml на Linux. Непривилегированные CLI и трей подгружают поверх него ~/.config/throne-sentinel/config.toml, переопределяя только указанные ключи вроде default_group и egress_endpoints. Root-демон throne-sentineld пользовательские оверлеи никогда не читает.</p>
+        <p class="section-intro">Системные настройки лежат в /Library/Application Support/Throne Sentinel/config.toml на macOS и в /etc/throne-sentinel/config.toml на Linux. В Windows используется C:\ProgramData\Throne Sentinel\config.toml. CLI и трей могут переопределять параметры из ~/.config/throne-sentinel/config.toml на Unix или %APPDATA%\Throne Sentinel\config.toml на Windows. Демон читает системную конфигурацию.</p>
         <div class="code-block">
           <div class="code-bar">
             <span>config.toml</span>
@@ -399,44 +415,80 @@ allow_cidrs = [&quot;10.20.0.0/16&quot;]
 allow_interfaces = [&quot;wg0&quot;]
 dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks/corp-vpn-rules.sh&quot;</code></pre>
         </div>
-        <p class="section-intro">В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux.</p>
+        <p class="section-intro">В примере указан путь к скрипту на macOS. Файлы и хуки coexistence должны принадлежать root, быть обычными файлами без прав записи для группы и остальных. Скрипты запускаются без оболочки, с таймаутом 3 секунды и лимитом вывода 64 КиБ. Демон проверяет правила через pfctl на macOS или nft на Linux. В Windows используйте allow_interfaces и allow_cidrs для совместной работы с другими VPN.</p>
+      </section>
+
+      <section id="platforms">
+        <h2>Поддерживаемые платформы (3/3)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Платформа</th>
+                <th scope="col">Файрвол</th>
+                <th scope="col">Управление службами</th>
+                <th scope="col">Привилегированные команды</th>
+              </tr>
+            </thead>
+            <tbody>
+            <tr>
+              <th scope="row">macOS 13+</th>
+              <td>PF</td>
+              <td>launchd</td>
+              <td>Unix-сокет, Touch ID или диалог администратора</td>
+            </tr>
+            <tr>
+              <th scope="row">Linux</th>
+              <td>nftables</td>
+              <td>systemd</td>
+              <td>Unix-сокет, Polkit</td>
+            </tr>
+            <tr>
+              <th scope="row">Windows 10/11 (x64, ARM64)</th>
+              <td>WFP</td>
+              <td>Службы Windows</td>
+              <td>Именованный канал, UAC</td>
+            </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section id="roadmap">
-        <h2>Поддержка платформ и план до v1.0.0</h2>
+        <h2>План до v1.0.0</h2>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
                 <th scope="col">Версия</th>
-                <th scope="col">Платформа и состав</th>
+                <th scope="col">Платформа и состав</th>
                 <th scope="col">Статус</th>
               </tr>
             </thead>
             <tbody>
             <tr>
-              <th scope="row"><code>v0.1.0</code></th>
+              <th scope="row">v0.1.0</th>
               <td>macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI</td>
               <td>Выпущена</td>
             </tr>
             <tr>
-              <th scope="row"><code>v0.2.0</code></th>
+              <th scope="row">v0.2.0</th>
               <td>macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap</td>
               <td>Выпущена</td>
             </tr>
             <tr>
-              <th scope="row"><code>v0.3.0</code></th>
-              <td>Linux: таблица nftables inet throne_sentinel, systemd, polkit, пакеты .deb, RPM-спецификация. Обновленные действия в трее и Battle-Card.</td>
+              <th scope="row">v0.3.0</th>
+              <td>Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией</td>
+              <td>Выпущена</td>
+            </tr>
+            <tr>
+              <th scope="row">v0.4.0</th>
+              <td>Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop</td>
               <td>Текущая</td>
             </tr>
             <tr>
-              <th scope="row"><code>v0.4.0</code></th>
-              <td>Windows: Windows Filtering Platform, Windows Service, UAC, пакеты WinGet и Scoop</td>
-              <td>В планах</td>
-            </tr>
-            <tr>
-              <th scope="row"><code>v1.0.0</code></th>
-              <td>Нативное окно на gpui вместо временного локального веб-UI, подписанные инсталляторы, паритет по трем ОС</td>
+              <th scope="row">v1.0.0</th>
+              <td>Нативное окно на gpui и подписанные установщики</td>
               <td>В планах</td>
             </tr>
             </tbody>
@@ -472,7 +524,7 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
         </details>
         <details>
           <summary>Как отключить все службы и вернуть обычный прямой интернет?</summary>
-          <p>Выполните sudo throne-sentinel stop, чтобы остановить службы и снять резервные правила файрвола. Команда sudo throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок и оставляет программу установленной.</p>
+          <p>Команда throne-sentinel stop останавливает службы и снимает резервные правила файрвола. Команда throne-sentinel unlock-direct приостанавливает защиту на неопределенный срок. В Windows запустите PowerShell от имени администратора. На macOS и Linux добавьте sudo перед командой.</p>
         </details>
         </div>
       </section>
@@ -486,6 +538,7 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
           <a href="https://github.com/websanya/throne-sentinel">GitHub</a>
           <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md">Архитектура</a>
           <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/linux-nftables.ru.md">Настройка Linux</a>
+          <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md">Настройка Windows</a>
           <a href="https://github.com/websanya/throne-sentinel/blob/main/SECURITY.ru.md">Безопасность</a>
           <a href="../llms.txt">llms.txt</a>
           <a href="index.md">Markdown</a>
