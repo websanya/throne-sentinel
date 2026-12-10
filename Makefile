@@ -21,9 +21,10 @@ js-check: ## Validate dashboard & landing JS syntax and enforce zero innerHTML
 	node --check site/theme-init.js
 	@! grep -rnE '(innerHTML|outerHTML)' crates/sentinel-tray/src/dashboard.js crates/sentinel-tray/src/dashboard.html site/app.js site/theme-init.js
 
-site-check: ## Verify generated static site parity and Homebrew formula renderer
+site-check: ## Verify generated static site parity and release package renderers
 	python3 scripts/build-site.py --check
 	python3 scripts/render-homebrew-formula.py --self-test
+	python3 scripts/render-windows-manifests.py --self-test
 
 shell-check: ## Validate macOS and Linux packaging shell scripts
 	bash -n packaging/macos/build-bundle.sh
