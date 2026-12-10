@@ -74,6 +74,20 @@ pub fn send_control_request(_socket_path: &str, _req: &ControlRequest) -> Result
 }
 
 #[cfg(any(windows, test))]
+fn strip_verbatim_disk_prefix(path: &[u16]) -> &[u16] {
+    const BACKSLASH: u16 = b'\\' as u16;
+    const COLON: u16 = b':' as u16;
+    const PREFIX: [u16; 4] = [BACKSLASH, BACKSLASH, b'?' as u16, BACKSLASH];
+
+    if let Some(disk @ [drive, COLON, BACKSLASH, ..]) = path.strip_prefix(&PREFIX)
+        && u8::try_from(*drive).is_ok_and(|letter| letter.is_ascii_alphabetic())
+    {
+        return disk;
+    }
+    path
+}
+
+#[cfg(any(windows, test))]
 pub(crate) fn quote_win32_arg(arg: &str) -> String {
     if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
         return arg.to_owned();
@@ -232,7 +246,27 @@ pub fn dispatch_privileged_request(
 
 #[cfg(test)]
 mod tests {
-    use super::quote_win32_arg;
+    use super::{quote_win32_arg, strip_verbatim_disk_prefix};
+
+    #[test]
+    fn strips_only_verbatim_disk_prefix() {
+        let exe = r"C:\Program Files\Throne Sentinel\bin\throne-sentinel.exe";
+        let path: Vec<_> = format!(r"\\?\{exe}").encode_utf16().chain([0]).collect();
+        let expected: Vec<_> = exe.encode_utf16().chain([0]).collect();
+        assert_eq!(strip_verbatim_disk_prefix(&path), expected);
+
+        for path in [
+            exe,
+            r"\\server\share\sentinel.exe",
+            r"\\?\UNC\server\share\sentinel.exe",
+            r"\\?\Volume{guid}\sentinel.exe",
+            r"\\?\C:sentinel.exe",
+            r"\\?\1:\sentinel.exe",
+        ] {
+            let wide: Vec<_> = path.encode_utf16().chain([0]).collect();
+            assert_eq!(strip_verbatim_disk_prefix(&wide), wide, "{path}");
+        }
+    }
 
     const CASES: &[(&str, &str)] = &[
         ("abc", "abc"),

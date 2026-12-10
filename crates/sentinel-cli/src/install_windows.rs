@@ -823,8 +823,10 @@ pub fn run_switch_mode(
         return Ok(());
     }
     if target == "gui" {
-        set_service_start("ThroneHeadless", false)?;
-        stop_service("ThroneHeadless")?;
+        if service_running("ThroneHeadless")?.is_some() {
+            set_service_start("ThroneHeadless", false)?;
+            stop_service("ThroneHeadless")?;
+        }
         wait_for_throne_exit(15)?;
         allow_user_data_access(cfg)?;
         launch_gui(cfg)?;

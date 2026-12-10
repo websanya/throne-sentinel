@@ -6,11 +6,12 @@ use sentinel_api::ThroneClient;
 use sentinel_core::SentinelConfig;
 use serde::Deserialize;
 use serde_json::json;
-use std::io::Read;
+use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
@@ -126,11 +127,23 @@ where
         return None;
     }
 
-    let server = match Server::http(addr) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("[tray] dashboard HTTP bind failed on {addr}: {e}");
-            return None;
+    let mut retries = 4;
+    let server = loop {
+        match Server::http(addr) {
+            Ok(server) => break server,
+            Err(error)
+                if retries > 0
+                    && error
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse) =>
+            {
+                retries -= 1;
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => {
+                eprintln!("[tray] dashboard HTTP bind failed on {addr}: {error}");
+                return None;
+            }
         }
     };
     let actual_addr = server.server_addr().to_ip().unwrap_or(addr);

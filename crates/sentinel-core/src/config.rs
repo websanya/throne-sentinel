@@ -499,28 +499,34 @@ impl SentinelConfig {
                 .is_ok_and(|s| s.to_ascii_lowercase().contains("systemprofile"))
             && !std::env::var("APPDATA")
                 .is_ok_and(|s| s.to_ascii_lowercase().contains("systemprofile"));
-        if interactive && let Some(appdata) = std::env::var_os("APPDATA").filter(|s| !s.is_empty())
-        {
-            return PathBuf::from(appdata).join("Throne");
-        }
-        if is_safe_username(&self.sentinel.user)
-            && !self.sentinel.user.eq_ignore_ascii_case("SYSTEM")
-        {
-            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-            let user = PathBuf::from(format!("{drive}\\"))
-                .join("Users")
-                .join(&self.sentinel.user)
-                .join("AppData");
-            let roaming = user.join(r"Roaming\Throne");
-            if roaming.exists() {
-                return roaming;
-            }
-            let local = user.join(r"Local\Throne");
-            if local.join("config").exists() {
-                return local;
-            }
-        }
-        PathBuf::from(r"C:\ProgramData\Throne")
+        let username = &self.sentinel.user;
+        let user_appdata = (is_safe_username(username) && !username.eq_ignore_ascii_case("SYSTEM"))
+            .then(|| {
+                let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+                PathBuf::from(format!("{drive}\\"))
+                    .join("Users")
+                    .join(username)
+                    .join("AppData")
+            });
+        let appdata = |var, folder| {
+            let current = if interactive {
+                std::env::var_os(var)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            } else {
+                None
+            };
+            current
+                .or_else(|| user_appdata.as_ref().map(|dir| dir.join(folder)))
+                .map(|dir| dir.join("Throne"))
+        };
+        select_windows_throne_data_dir(
+            appdata("APPDATA", "Roaming").as_deref(),
+            appdata("LOCALAPPDATA", "Local").as_deref(),
+            Path::new(r"C:\ProgramData\Throne"),
+            interactive,
+        )
+        .to_path_buf()
     }
 
     pub fn resolve_api_addr(&self) -> String {
@@ -529,6 +535,21 @@ impl SentinelConfig {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| self.throne.api_addr.clone())
     }
+}
+
+#[cfg(any(windows, test))]
+fn select_windows_throne_data_dir<'a>(
+    roaming: Option<&'a Path>,
+    local: Option<&'a Path>,
+    programdata: &'a Path,
+    interactive: bool,
+) -> &'a Path {
+    [roaming, local, Some(programdata)]
+        .into_iter()
+        .flatten()
+        .find(|dir| dir.join("config").exists() || dir.exists())
+        .or(roaming.filter(|_| interactive))
+        .unwrap_or(programdata)
 }
 
 pub fn expand_tilde(path: &str) -> PathBuf {
@@ -620,6 +641,26 @@ pub fn validate_cidr(input: &str, expect_v6: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_throne_data_dir_prefers_existing_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let roaming = dir.path().join("Roaming").join("Throne");
+        let local = dir.path().join("Local").join("Throne");
+        let programdata = dir.path().join("ProgramData").join("Throne");
+        let resolve = |interactive| {
+            select_windows_throne_data_dir(Some(&roaming), Some(&local), &programdata, interactive)
+        };
+
+        assert_eq!(resolve(true), roaming);
+        assert_eq!(resolve(false), programdata);
+        std::fs::create_dir_all(programdata.join("config")).unwrap();
+        assert_eq!(resolve(true), programdata);
+        std::fs::create_dir_all(&local).unwrap();
+        assert_eq!(resolve(true), local);
+        std::fs::create_dir_all(&roaming).unwrap();
+        assert_eq!(resolve(true), roaming);
+    }
 
     #[test]
     fn default_config_validates() {
