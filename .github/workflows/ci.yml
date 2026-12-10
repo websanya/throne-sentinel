@@ -123,7 +123,12 @@ jobs:
             EXT=".exe"
           fi
           "./target/release/throne-sentinel${EXT}" --version
-          "./target/release/throne-sentineld${EXT}" --print-rules | head -n 10
+          RULES=$("./target/release/throne-sentineld${EXT}" --print-rules)
+          head -n 10 <<< "$RULES"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            grep -q "WFP" <<< "$RULES"
+            grep -Fq "action=BLOCK (default-deny)" <<< "$RULES"
+          fi
 
       - name: Validate rendered nftables ruleset and .deb package on Linux
         if: runner.os == 'Linux'

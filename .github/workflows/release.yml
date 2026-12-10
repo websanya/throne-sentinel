@@ -177,10 +177,90 @@ jobs:
             dist/throne-sentinel_*_${{ matrix.arch }}.deb
           retention-days: 7
 
+  build-windows:
+    name: Build Windows Archive (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable-${{ matrix.target }}
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run tests before packaging
+        shell: bash
+        run: cargo test --workspace --all-targets --locked
+
+      - name: Build release binaries (${{ matrix.target }})
+        shell: bash
+        run: cargo build --release --workspace --locked --target "${{ matrix.target }}"
+
+      - name: Smoke-test Windows binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          "./target/${TARGET}/release/throne-sentinel.exe" --version
+          "./target/${TARGET}/release/throne-sentineld.exe" --print-rules
+
+      - name: Package standalone ZIP
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          BIN_DIR="target/${TARGET}/release"
+          STAGE="dist/windows-${ARCH}"
+          mkdir -p "$STAGE"
+          trap 'rm -rf "$STAGE"' EXIT
+          cp "$BIN_DIR/throne-sentinel.exe" "$BIN_DIR/throne-sentineld.exe" "$BIN_DIR/throne-sentinel-tray.exe" "$STAGE/"
+          cp packaging/windows/config.windows.toml "$STAGE/config.toml.example"
+          cp LICENSE README.md "$STAGE/"
+
+          PYTHON=python3
+          if ! python3 --version > /dev/null 2>&1; then
+            PYTHON=python
+          fi
+          "$PYTHON" -c '
+          import sys
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+          with ZipFile(sys.argv[2], "w") as archive:
+              for file in sorted(Path(sys.argv[1]).iterdir()):
+                  entry = ZipInfo(file.name)
+                  entry.create_system = 0
+                  archive.writestr(entry, file.read_bytes(), compress_type=ZIP_DEFLATED)
+          ' "$STAGE" "dist/throne-sentinel-${TAG}-windows-${ARCH}.zip"
+
+      - name: Upload Windows release archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: dist/throne-sentinel-${{ github.ref_name }}-windows-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Verify, SBOM, SLSA Attest & Publish Release
     runs-on: ubuntu-24.04
-    needs: [build-macos, build-linux]
+    needs: [build-macos, build-linux, build-windows]
     permissions:
       contents: write
       id-token: write
@@ -250,6 +330,22 @@ jobs:
         with:
           name: homebrew-formula-${{ github.ref_name }}
           path: dist/throne-sentinel.rb
+          retention-days: 30
+
+      - name: Render WinGet and Scoop manifests
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/render-windows-manifests.py \
+            --version "${TAG#v}" \
+            --sha256sums dist/SHA256SUMS.txt \
+            --output-dir dist/windows-manifests
+
+      - name: Upload rendered Windows manifest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-manifests-${{ github.ref_name }}
+          path: dist/windows-manifests
           retention-days: 30
 
       - name: Attest release artifacts (SLSA Build Provenance)
