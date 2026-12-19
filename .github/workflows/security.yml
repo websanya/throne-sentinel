@@ -189,11 +189,13 @@ jobs:
       - name: Run Semgrep OSS (digest-pinned, no login)
         run: |
           IMAGE="semgrep/semgrep@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062"
+          # Exclude informational unsafe-usage note: Win32/WFP/macOS FFI layers require audited unsafe blocks.
           docker run --rm -v "${{ github.workspace }}:/src" -w /src "$IMAGE" \
             semgrep scan --oss-only --metrics=off \
             --config p/rust \
             --config p/javascript \
             --config p/security-audit \
+            --exclude-rule rust.lang.security.unsafe-usage.unsafe-usage \
             --sarif --output /src/semgrep.sarif \
             --error /src
 
