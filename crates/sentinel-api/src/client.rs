@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn mock_throne_api_status_profiles_fake_green_and_tests() {
-        use rand::RngCore;
+        use rand::Rng;
 
         let mut rng = rand::rng();
         let key_bytes: [u8; 32] = std::array::from_fn(|_| rng.next_u32() as u8);

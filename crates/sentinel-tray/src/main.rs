@@ -10,7 +10,7 @@ mod state;
 use anyhow::Result;
 use clap::Parser;
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use rand::RngCore;
+use rand::Rng;
 use sentinel_api::ThroneClient;
 use sentinel_core::{APP_VERSION, SentinelConfig};
 use state::{
