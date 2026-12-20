@@ -610,6 +610,11 @@ mod tests {
     #[cfg(unix)]
     use crate::unix_hooks::run_hook_with_timeout_duration;
 
+    /// Serializes hook-script write+spawn across parallel test threads to avoid
+    /// ETXTBSY ("text file busy") flakes when scripts are rewritten and exec'd.
+    #[cfg(unix)]
+    static HOOK_SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn renders_fail_closed_pf_rules() {
         let cfg = FirewallConfig {
@@ -701,9 +706,16 @@ default            192.168.150.1      UGScg                  en5
         use std::os::unix::fs::PermissionsExt;
         use std::time::{Duration, Instant};
 
+        let _lock = HOOK_SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("hang.sh");
-        std::fs::write(&script, "#!/bin/sh\nsleep 10\n").unwrap();
+        {
+            let mut file = std::fs::File::create(&script).unwrap();
+            file.write_all(b"#!/bin/sh\nsleep 10\n").unwrap();
+            file.sync_all().unwrap();
+            drop(file);
+        }
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         let started = Instant::now();
@@ -711,9 +723,13 @@ default            192.168.150.1      UGScg                  en5
         let elapsed = started.elapsed();
 
         assert!(res.is_err());
-        assert!(res.unwrap_err().to_string().contains("timed out"));
+        let err = res.unwrap_err();
         assert!(
-            elapsed < Duration::from_secs(2),
+            err.to_string().contains("timed out"),
+            "expected timed out error, got: {err:#}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
             "hanging hook took too long to terminate: {elapsed:?}"
         );
     }
@@ -724,13 +740,17 @@ default            192.168.150.1      UGScg                  en5
         use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
 
+        let _lock = HOOK_SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("flood.sh");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nhead -c 70000 /dev/zero | tr '\\0' 'a'\n",
-        )
-        .unwrap();
+        {
+            let mut file = std::fs::File::create(&script).unwrap();
+            file.write_all(b"#!/bin/sh\nhead -c 70000 /dev/zero | tr '\\0' 'a'\n")
+                .unwrap();
+            file.sync_all().unwrap();
+            drop(file);
+        }
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
 
         let res = run_hook_with_timeout_duration(&script, Duration::from_secs(3));

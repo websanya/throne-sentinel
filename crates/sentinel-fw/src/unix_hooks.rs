@@ -68,12 +68,47 @@ pub(crate) fn run_hook_with_timeout_duration(path: &Path, timeout: Duration) -> 
     use std::io::Read;
     use std::time::Instant;
 
-    let mut child = Command::new(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("spawn coexistence command {}", path.display()))?;
+    // ETXTBSY ("text file busy") flakes when a hook executable is rewritten and exec'd in
+    // quick succession (e.g. parallel test threads); retry briefly before giving up.
+    let spawn_ctx = || format!("spawn coexistence command {}", path.display());
+    let mut child = None;
+    let mut last_err = None;
+    for attempt in 0..6 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        match Command::new(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => {
+                child = Some(c);
+                break;
+            }
+            Err(e) => {
+                let busy = e.kind() == std::io::ErrorKind::ExecutableFileBusy || {
+                    #[cfg(unix)]
+                    {
+                        e.raw_os_error() == Some(26)
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        false
+                    }
+                };
+                if !busy {
+                    return Err(e).with_context(spawn_ctx);
+                }
+                last_err = Some(e);
+            }
+        }
+    }
+    let Some(mut child) = child else {
+        let e = last_err.expect("spawn retry loop ended without a recorded error");
+        return Err(e).with_context(spawn_ctx);
+    };
 
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
