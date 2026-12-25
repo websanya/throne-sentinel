@@ -1,12 +1,13 @@
-use super::engine::{FwpMemory, check, guid_key};
+use super::engine::{FwpMemory, guid_key};
 use super::{
-    THRONE_SENTINEL_PROVIDER_GUID, filter_guid, parse_ipv4_cidr, parse_ipv6_cidr,
-    resolve_throne_exe_candidates,
+    FILE_ATTRIBUTE_REPARSE_POINT, THRONE_SENTINEL_PROVIDER_GUID, filter_guid, parse_ipv4_cidr,
+    parse_ipv6_cidr, resolve_windows_throne_candidates,
 };
 use anyhow::{Context, Result};
 use sentinel_core::FirewallConfig;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::MetadataExt;
 use std::ptr::{NonNull, null_mut, slice_from_raw_parts};
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
 use windows_sys::core::{GUID, w};
@@ -414,35 +415,150 @@ impl Policy {
     }
 }
 
-pub(super) fn app_ids(path: &str) -> Result<Vec<(String, Vec<u8>)>> {
+pub(super) fn app_ids(
+    path: &str,
+    sentinel_user: &str,
+    warned: &mut BTreeSet<String>,
+) -> Vec<(String, Vec<u8>)> {
     let mut apps = BTreeMap::new();
-    for candidate in resolve_throne_exe_candidates(path) {
-        if !candidate.is_file() {
+    let program_files = sentinel_core::config::windows_program_files_dir();
+    let core_elevation_prefix = format!(
+        "{}\\",
+        program_files
+            .join("Throne Core")
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase()
+    );
+    for candidate in resolve_windows_throne_candidates(path, sentinel_user) {
+        let candidate_key = candidate.to_string_lossy().to_ascii_lowercase();
+        let meta = match std::fs::symlink_metadata(&candidate) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                if warned.insert(format!("meta:{candidate_key}")) {
+                    eprintln!(
+                        "[windows-wfp] skipping AppID candidate {}: metadata unavailable: {err}",
+                        candidate.display()
+                    );
+                }
+                continue;
+            }
+            Ok(meta) => meta,
+        };
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            if warned.insert(format!("reparse:{candidate_key}")) {
+                eprintln!(
+                    "[windows-wfp] skipping reparse-point AppID candidate: {}",
+                    candidate.display()
+                );
+            }
             continue;
         }
-        let full = std::fs::canonicalize(&candidate)
-            .with_context(|| format!("canonicalize {}", candidate.display()))?;
+        if !meta.is_file() {
+            continue;
+        }
+        let mut ancestors_ok = true;
+        for ancestor in candidate.ancestors() {
+            let Ok(ancestor_meta) = std::fs::symlink_metadata(ancestor) else {
+                if warned.insert(format!("anc-err:{candidate_key}")) {
+                    eprintln!(
+                        "[windows-wfp] skipping AppID candidate {}: ancestor metadata unavailable",
+                        candidate.display()
+                    );
+                }
+                ancestors_ok = false;
+                break;
+            };
+            if ancestor_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                if warned.insert(format!("anc-reparse:{candidate_key}")) {
+                    eprintln!(
+                        "[windows-wfp] skipping AppID candidate {} behind a reparse-point ancestor",
+                        candidate.display()
+                    );
+                }
+                ancestors_ok = false;
+                break;
+            }
+        }
+        if !ancestors_ok {
+            continue;
+        }
+        let _trust_guard = if candidate_key.starts_with(&core_elevation_prefix) {
+            match sentinel_core::windows_trust::validate_config_path(&candidate) {
+                Ok(guard) => Some(guard),
+                Err(err) => {
+                    if warned.insert(format!("trust:{candidate_key}")) {
+                        eprintln!(
+                            "[windows-wfp] skipping untrusted CoreElevation AppID candidate {}: {err}",
+                            candidate.display()
+                        );
+                    }
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let Ok(full) = std::fs::canonicalize(&candidate) else {
+            if warned.insert(format!("canon:{candidate_key}")) {
+                eprintln!(
+                    "[windows-wfp] skipping AppID candidate {}: canonicalize failed",
+                    candidate.display()
+                );
+            }
+            continue;
+        };
         let wide: Vec<u16> = full.as_os_str().encode_wide().chain([0]).collect();
         let mut blob = null_mut();
         // SAFETY: Wide is NUL-terminated and the output pointer is writable.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        check("get Throne WFP AppID", unsafe {
-            FwpmGetAppIdFromFileName0(wide.as_ptr(), &mut blob)
-        })?;
-        let blob = FwpMemory(NonNull::new(blob).context("WFP returned a null AppID blob")?);
-        // SAFETY: WFP allocated both the blob and its data on success.
+        let status = unsafe { FwpmGetAppIdFromFileName0(wide.as_ptr(), &mut blob) };
+        if status != 0 {
+            if warned.insert(format!("wfp:{candidate_key}")) {
+                eprintln!(
+                    "[windows-wfp] skipping AppID candidate {}: WFP AppID lookup failed ({status})",
+                    candidate.display()
+                );
+            }
+            continue;
+        }
+        let Some(blob_ptr) = NonNull::new(blob) else {
+            if warned.insert(format!("null-blob:{candidate_key}")) {
+                eprintln!(
+                    "[windows-wfp] skipping AppID candidate {}: WFP returned a null AppID blob",
+                    candidate.display()
+                );
+            }
+            continue;
+        };
+        let blob_guard = FwpMemory(blob_ptr);
+        // SAFETY: WFP allocated the blob and its data on success; blob_guard owns and frees it.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        let id = unsafe {
-            let blob = blob.0.as_ref();
-            slice_from_raw_parts(blob.data, blob.size as usize)
-                .as_ref()
-                .context("WFP returned an empty AppID")?
-                .to_vec()
+        let id = match unsafe {
+            let blob_ref = blob_guard.0.as_ref();
+            if blob_ref.size == 0 || blob_ref.data.is_null() {
+                None
+            } else {
+                slice_from_raw_parts(blob_ref.data, blob_ref.size as usize)
+                    .as_ref()
+                    .map(|bytes| bytes.to_vec())
+            }
+        } {
+            Some(id) => id,
+            None => {
+                if warned.insert(format!("empty-blob:{candidate_key}")) {
+                    eprintln!(
+                        "[windows-wfp] skipping AppID candidate {}: WFP returned an empty AppID",
+                        candidate.display()
+                    );
+                }
+                continue;
+            }
         };
         apps.entry(full.to_string_lossy().to_ascii_lowercase())
             .or_insert(id);
     }
-    Ok(apps.into_iter().collect())
+    apps.into_iter().collect()
 }
 
 #[cfg(test)]

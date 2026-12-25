@@ -448,6 +448,7 @@ fn handle_request(
                 Ok(new_cfg) => {
                     let mut guard = lock_state(state);
                     guard.fw.update_throne_app_path(&new_cfg.throne.app_path);
+                    guard.fw.update_sentinel_user(&new_cfg.sentinel.user);
                     guard.cfg = new_cfg;
                     let (st, _, fw_res) = guard.reconcile_locked(unix_now());
                     match fw_res {

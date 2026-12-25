@@ -461,57 +461,630 @@ fn throne_exe(cfg: &SentinelConfig) -> PathBuf {
     }
 }
 
-fn desktop_account() -> Result<(String, String)> {
+fn protected_throne_dir() -> PathBuf {
+    sentinel_core::config::windows_program_files_dir().join("Throne")
+}
+
+fn explicit_config_user(path: &Path) -> Result<Option<String>> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("read config {}", path.display()))?;
+    let val: toml::Value =
+        toml::from_str(&raw).with_context(|| format!("parse config {}", path.display()))?;
+    let Some(user_val) = val.get("sentinel").and_then(|s| s.get("user")) else {
+        return Ok(None);
+    };
+    let Some(raw_user) = user_val.as_str() else {
+        bail!("sentinel.user in {} must be a string", path.display());
+    };
+    let user = raw_user.trim();
+    if user.is_empty() {
+        return Ok(None);
+    }
+    if user.eq_ignore_ascii_case("SYSTEM")
+        || user.eq_ignore_ascii_case("root")
+        || !sentinel_core::config::is_safe_username(user)
+    {
+        bail!("invalid sentinel.user '{user}' in {}", path.display());
+    }
+    Ok(Some(user.to_string()))
+}
+
+fn is_allowed_runtime_root_file(name: &str) -> Option<bool> {
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "throne.exe" | "thronecore.exe" | "core.exe" | "sing-box.exe" | "xray.exe" | "updater.exe"
+    ) || lower.ends_with(".dll")
+    {
+        Some(true)
+    } else if lower == "qt.conf" || lower.ends_with(".qm") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn is_allowed_runtime_subdir_file(subdir: &str, name: &str) -> Option<bool> {
+    let dir = subdir.to_ascii_lowercase();
+    let lower = name.to_ascii_lowercase();
+    match dir.as_str() {
+        "core" => {
+            if matches!(
+                lower.as_str(),
+                "thronecore.exe" | "core.exe" | "sing-box.exe" | "xray.exe"
+            ) || lower.ends_with(".dll")
+            {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        "rule-sets" => {
+            if [".srs", ".db", ".dat", ".json", ".mmdb"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+            {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        "platforms" | "styles" | "iconengines" | "imageformats" | "tls" | "networkinformation"
+        | "generic" | "bearer" => {
+            if lower.ends_with(".dll") {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_allowed_runtime_subdir(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "core"
+            | "rule-sets"
+            | "platforms"
+            | "styles"
+            | "iconengines"
+            | "imageformats"
+            | "tls"
+            | "networkinformation"
+            | "generic"
+            | "bearer"
+    )
+}
+
+fn is_valid_throne_source_dir(dir: &Path) -> bool {
+    dir.join("Throne.exe").is_file()
+        && (dir.join("ThroneCore.exe").is_file()
+            || dir.join("core").join("ThroneCore.exe").is_file())
+}
+
+fn find_user_throne_dir(user: &str) -> Option<PathBuf> {
+    if !sentinel_core::config::is_safe_username(user) || user.eq_ignore_ascii_case("SYSTEM") {
+        return None;
+    }
+    let candidates =
+        if let Some(profile) = sentinel_core::windows_trust::resolve_user_profile_dir(user) {
+            [
+                profile.join("AppData").join("Roaming").join("Throne"),
+                profile
+                    .join("AppData")
+                    .join("Local")
+                    .join("Programs")
+                    .join("Throne"),
+            ]
+        } else {
+            let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+            let drive = drive.trim_end_matches(['\\', '/']);
+            [
+                PathBuf::from(format!(r"{drive}\Users\{user}\AppData\Roaming\Throne")),
+                PathBuf::from(format!(
+                    r"{drive}\Users\{user}\AppData\Local\Programs\Throne"
+                )),
+            ]
+        };
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.join("Throne.exe").is_file())
+}
+
+struct StagedRuntime {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl StagedRuntime {
+    fn remove(&mut self) -> Result<()> {
+        if !self.armed {
+            return Ok(());
+        }
+        self.armed = false;
+        match std::fs::remove_dir_all(&self.path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => {
+                Err(err).with_context(|| format!("remove staged runtime {}", self.path.display()))
+            }
+        }
+    }
+}
+
+impl Drop for StagedRuntime {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn pin_directory_no_reparse(path: &Path) -> Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetFileInformationByHandle, OPEN_EXISTING,
+    };
+    let name = wide(&path.to_string_lossy());
+    // SAFETY: `name` is NUL-terminated; FILE_LIST_DIRECTORY enforces omitted FILE_SHARE_DELETE on NTFS.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let raw = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("pin directory {}", path.display()));
+    }
+    // SAFETY: CreateFileW returned a newly owned handle.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let handle = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(raw) };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `handle` is live and `info` is writable.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe {
+        GetFileInformationByHandle(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&handle),
+            &mut info,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("inspect directory {}", path.display()));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        bail!("expected directory at {}", path.display());
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        bail!("refusing reparse point at {}", path.display());
+    }
+    Ok(handle)
+}
+
+fn normalized_final_handle_path(
+    raw_handle: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<String> {
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: `raw_handle` is live and `buf` holds `buf.len()` writable UTF-16 code units.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        let len =
+            unsafe { GetFinalPathNameByHandleW(raw_handle, buf.as_mut_ptr(), buf.len() as u32, 0) }
+                as usize;
+        if len == 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("resolve final path for pinned handle");
+        }
+        if len < buf.len() {
+            let text = String::from_utf16_lossy(&buf[..len]);
+            let stripped = text.strip_prefix(r"\\?\").unwrap_or(&text);
+            return Ok(stripped.trim_end_matches(['\\', '/']).to_ascii_lowercase());
+        }
+        buf.resize(len + 1, 0);
+    }
+}
+
+fn pin_ancestors_no_reparse(path: &Path) -> Result<Vec<std::os::windows::io::OwnedHandle>> {
+    let mut ancestors: Vec<&Path> = path.ancestors().collect();
+    ancestors.reverse();
+    let mut handles = Vec::with_capacity(ancestors.len());
+    for dir in ancestors {
+        handles.push(pin_directory_no_reparse(dir)?);
+    }
+    Ok(handles)
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn copy_allowlisted_file(
+    src_path: &Path,
+    dst_path: &Path,
+    executable: bool,
+    expected_final_path: &str,
+    hash_label: Option<&str>,
+) -> Result<Option<(String, String)>> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+    let mut input = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(src_path)
+        .with_context(|| format!("open {}", src_path.display()))?;
+    let meta = input.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        bail!(
+            "refusing non-file or reparse point at {}",
+            src_path.display()
+        );
+    }
+    let actual_final_path = normalized_final_handle_path(input.as_raw_handle())?;
+    if actual_final_path != expected_final_path {
+        bail!(
+            "source file final path mismatch for {} (expected {}, got {})",
+            src_path.display(),
+            expected_final_path,
+            actual_final_path
+        );
+    }
+    let mut output = create_protected_file(dst_path, executable)
+        .with_context(|| format!("create {}", dst_path.display()))?;
+    let mut hasher = hash_label.map(|_| Sha256::new());
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = input
+            .read(&mut buf)
+            .with_context(|| format!("read {}", src_path.display()))?;
+        if n == 0 {
+            break;
+        }
+        output
+            .write_all(&buf[..n])
+            .with_context(|| format!("write {}", dst_path.display()))?;
+        if let Some(h) = &mut hasher {
+            h.update(&buf[..n]);
+        }
+    }
+    output.sync_all()?;
+    Ok(hash_label
+        .zip(hasher)
+        .map(|(label, h)| (label.to_string(), hex_lower(&h.finalize()))))
+}
+
+fn copy_runtime_tree(src: &Path, dst: &Path) -> Result<Vec<(String, String)>> {
+    use std::os::windows::fs::MetadataExt;
+    use std::os::windows::io::AsRawHandle;
+    let pinned_roots = pin_ancestors_no_reparse(src)?;
+    let expected_src_root = normalized_final_handle_path(
+        pinned_roots
+            .last()
+            .context("missing pinned runtime source root")?
+            .as_raw_handle(),
+    )?;
+    let mut subdir_guards = Vec::new();
+    let mut hashes = Vec::new();
+    create_protected_data_dir(dst)?;
+    for entry in std::fs::read_dir(src).with_context(|| format!("read {}", src.display()))? {
+        let entry = entry?;
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        let src_path = entry.path();
+        let dst_path = dst.join(&name_os);
+        let meta = std::fs::symlink_metadata(&src_path)?;
+        if meta.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
+            continue;
+        }
+        if meta.is_file() {
+            if let Some(executable) = is_allowed_runtime_root_file(&name) {
+                let expected_file = format!(r"{expected_src_root}\{}", name.to_ascii_lowercase());
+                let label = executable.then(|| name.to_string());
+                if let Some(digest) = copy_allowlisted_file(
+                    &src_path,
+                    &dst_path,
+                    executable,
+                    &expected_file,
+                    label.as_deref(),
+                )? {
+                    hashes.push(digest);
+                }
+            }
+        } else if meta.is_dir() && is_allowed_runtime_subdir(&name) {
+            subdir_guards.push(pin_directory_no_reparse(&src_path)?);
+            create_protected_data_dir(&dst_path)?;
+            for sub_entry in std::fs::read_dir(&src_path)
+                .with_context(|| format!("read {}", src_path.display()))?
+            {
+                let sub_entry = sub_entry?;
+                let sub_name_os = sub_entry.file_name();
+                let sub_name = sub_name_os.to_string_lossy();
+                let sub_src = sub_entry.path();
+                let sub_dst = dst_path.join(&sub_name_os);
+                let sub_meta = std::fs::symlink_metadata(&sub_src)?;
+                if !sub_meta.is_file()
+                    || sub_meta.file_attributes()
+                        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                        != 0
+                {
+                    continue;
+                }
+                if let Some(executable) = is_allowed_runtime_subdir_file(&name, &sub_name) {
+                    let rel = format!("{name}/{sub_name}");
+                    let expected_file = format!(
+                        r"{expected_src_root}\{}\{}",
+                        name.to_ascii_lowercase(),
+                        sub_name.to_ascii_lowercase()
+                    );
+                    let label = executable.then_some(rel.as_str());
+                    if let Some(digest) = copy_allowlisted_file(
+                        &sub_src,
+                        &sub_dst,
+                        executable,
+                        &expected_file,
+                        label,
+                    )? {
+                        hashes.push(digest);
+                    }
+                }
+            }
+        }
+    }
+    hashes.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(hashes)
+}
+
+fn write_protected_config_bytes(path: &Path, body: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+    let tmp = path.with_extension(format!("toml.tmp.{}", std::process::id()));
+    if tmp.exists() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    let write_res = (|| -> Result<()> {
+        let mut file = create_protected_file(&tmp, false)?;
+        file.write_all(body)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    let tmp_w = wide(&tmp.to_string_lossy());
+    let dst_w = wide(&path.to_string_lossy());
+    // SAFETY: Both paths are NUL-terminated UTF-16 strings; replaces atomically on NTFS.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let ok = unsafe {
+        MoveFileExW(
+            tmp_w.as_ptr(),
+            dst_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        let err = std::io::Error::last_os_error();
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("replace {}", path.display()));
+    }
+    Ok(())
+}
+
+fn write_protected_config(path: &Path, cfg: &SentinelConfig) -> Result<()> {
+    let body = toml::to_string_pretty(cfg)?;
+    write_protected_config_bytes(path, body.as_bytes())
+}
+
+fn ensure_protected_headless_runtime(
+    cfg: &mut SentinelConfig,
+    config_file: &Path,
+    yes: bool,
+) -> Result<(Option<StagedRuntime>, bool)> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, MoveFileExW};
+
+    let protected_dir = protected_throne_dir();
+    let protected_str = protected_dir.to_string_lossy();
+    let protected_norm = protected_str
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase();
+    let current_exe = throne_exe(cfg);
+    let current_parent_is_protected = current_exe.parent().is_some_and(|p| {
+        p.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .eq_ignore_ascii_case(&protected_norm)
+    });
+    if current_exe.is_file()
+        && current_parent_is_protected
+        && let Err(err) = ensure_throne_executables_not_user_writable(cfg)
+    {
+        bail!(
+            "{} has untrusted ownership or writable ACLs ({err}); inspect or reinstall it as administrator before running install --with-headless",
+            protected_dir.display()
+        );
+    }
+    let src_dir = if !current_exe.is_file() {
+        find_user_throne_dir(&cfg.sentinel.user)
+    } else if ensure_throne_executables_not_user_writable(cfg).is_err() {
+        current_exe.parent().map(Path::to_path_buf)
+    } else {
+        None
+    };
+    let Some(src_dir) = src_dir else {
+        return Ok((None, false));
+    };
+    if !is_valid_throne_source_dir(&src_dir) {
+        bail!(
+            "refusing to stage incomplete or non-Throne directory {} (expected Throne.exe and ThroneCore.exe)",
+            src_dir.display()
+        );
+    }
+    if protected_dir.exists() {
+        if !protected_dir.join("Throne.exe").is_file() {
+            bail!(
+                "refusing to overwrite existing directory {} while staging protected Throne runtime from {}",
+                protected_dir.display(),
+                src_dir.display()
+            );
+        }
+        bail!(
+            "Throne at {} is not admin-protected and {} already exists; set throne.app_path to {} or remove it first",
+            src_dir.display(),
+            protected_dir.display(),
+            protected_dir.display()
+        );
+    }
+    let caller_sid = sentinel_core::windows_trust::current_process_user_sid()?;
+    let owner_sid = sentinel_core::windows_trust::resolve_local_user_sid(&cfg.sentinel.user)?;
+    let _parent_guard = sentinel_core::windows_trust::validate_parent_path(&protected_dir)?;
+    let staging_dir =
+        protected_dir.with_file_name(format!("Throne.staging-{}", std::process::id()));
+    if let Ok(meta) = std::fs::symlink_metadata(&staging_dir) {
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            bail!("refusing reparse point at {}", staging_dir.display());
+        }
+        std::fs::remove_dir_all(&staging_dir)
+            .with_context(|| format!("clean stale staging directory {}", staging_dir.display()))?;
+    }
+    create_protected_data_dir(&staging_dir)?;
+    let mut staged = StagedRuntime {
+        path: staging_dir.clone(),
+        armed: true,
+    };
+    println!(
+        "Staging allowlisted Throne runtime from {} (account {}) to {} for ThroneHeadless...",
+        src_dir.display(),
+        cfg.sentinel.user,
+        protected_dir.display()
+    );
+    let hashes = copy_runtime_tree(&src_dir, &staging_dir)?;
+    if !staging_dir.join("Throne.exe").is_file() {
+        bail!(
+            "staged runtime in {} is missing Throne.exe",
+            staging_dir.display()
+        );
+    }
+    for (name, digest) in &hashes {
+        println!("Staged {name} SHA-256: {digest}");
+    }
+    println!(
+        "Note: staged files come from a user-writable directory and are not authenticated against a signed manifest."
+    );
+    if !yes {
+        use std::io::{IsTerminal, Write};
+        let same_user = sentinel_core::windows_trust::sids_equal(&caller_sid, &owner_sid);
+        let interactive_tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        if same_user && interactive_tty {
+            print!(
+                "Promote staged runtime into {} for LocalSystem service ThroneHeadless? [y/N]: ",
+                protected_dir.display()
+            );
+            std::io::stdout().flush()?;
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer)?;
+            let trimmed = answer.trim().to_ascii_lowercase();
+            if trimmed != "y" && trimmed != "yes" {
+                bail!("aborted staging user-writable Throne runtime");
+            }
+        } else {
+            bail!(
+                "refusing to promote user-writable Throne runtime from {} (account '{}') into LocalSystem service without --yes; review the printed SHA-256 digests and re-run 'throne-sentinel install --with-headless --yes', or install Throne directly into {}",
+                src_dir.display(),
+                cfg.sentinel.user,
+                protected_dir.display()
+            );
+        }
+    }
+    let src_w = wide(&staging_dir.to_string_lossy());
+    let dst_w = wide(&protected_str);
+    // SAFETY: Both paths are NUL-terminated; flag 0 fails closed if destination appeared concurrently.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| {
+            format!(
+                "move staged runtime {} to {}",
+                staging_dir.display(),
+                protected_dir.display()
+            )
+        });
+    }
+    staged.path = protected_dir.clone();
+    let normalized_current = cfg
+        .throne
+        .app_path
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase();
+    let mut config_rewritten = false;
+    if normalized_current != protected_norm {
+        cfg.throne.app_path = protected_str.into_owned();
+        write_protected_config(config_file, cfg)?;
+        config_rewritten = true;
+    }
+    Ok((Some(staged), config_rewritten))
+}
+
+unsafe fn token_user_account(
+    token: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<(String, String, Vec<u8>, bool)> {
     use windows_sys::Win32::Security::{
-        GetTokenInformation, LookupAccountSidW, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        GetLengthSid, GetTokenInformation, IsValidSid, LookupAccountSidW, TOKEN_USER, TokenUser,
     };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
-    // SAFETY: Token buffers are aligned, Win32 outputs are checked, and opened handles are closed.
+    let mut size = 0;
+    // SAFETY: Caller passed a valid token opened with TOKEN_QUERY; buffer is aligned for TOKEN_USER.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     unsafe {
-        let shell = GetShellWindow();
-        if shell.is_null() {
-            bail!("desktop shell is unavailable");
-        }
-        let mut pid = 0;
-        if GetWindowThreadProcessId(shell, &mut pid) == 0 {
-            return Err(std::io::Error::last_os_error()).context("identify desktop shell");
-        }
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if process.is_null() {
-            return Err(std::io::Error::last_os_error()).context("open desktop shell");
-        }
-        let mut token = std::ptr::null_mut();
-        let ok = OpenProcessToken(process, TOKEN_QUERY, &mut token);
-        let error = std::io::Error::last_os_error();
-        CloseHandle(process);
-        if ok == 0 {
-            return Err(error).context("open desktop user token");
-        }
-        let mut size = 0;
         GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
         if size == 0 {
-            let error = std::io::Error::last_os_error();
-            CloseHandle(token);
-            return Err(error).context("query desktop token size");
+            return Err(std::io::Error::last_os_error()).context("query token size");
         }
         let mut buffer = vec![0usize; (size as usize).div_ceil(std::mem::size_of::<usize>())];
-        let ok = GetTokenInformation(
+        if GetTokenInformation(
             token,
             TokenUser,
             buffer.as_mut_ptr().cast(),
             size,
             &mut size,
-        );
-        let error = std::io::Error::last_os_error();
-        CloseHandle(token);
-        if ok == 0 {
-            return Err(error).context("query desktop token");
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error()).context("query token user");
         }
         let sid = (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        if sid.is_null() || IsValidSid(sid) == 0 {
+            bail!("token user SID is invalid");
+        }
+        let sid_len = GetLengthSid(sid) as usize;
+        if sid_len == 0 || sid_len > buffer.len() * std::mem::size_of::<usize>() {
+            bail!("token user SID length is out of range");
+        }
+        let sid_bytes = std::slice::from_raw_parts(sid.cast::<u8>(), sid_len).to_vec();
+        let is_service = sentinel_core::windows_trust::is_service_well_known_sid(sid);
         let (mut name_len, mut domain_len, mut kind) = (0, 0, 0);
         LookupAccountSidW(
             std::ptr::null(),
@@ -523,7 +1096,7 @@ fn desktop_account() -> Result<(String, String)> {
             &mut kind,
         );
         if name_len == 0 {
-            return Err(std::io::Error::last_os_error()).context("query desktop account name size");
+            return Err(std::io::Error::last_os_error()).context("query account name size");
         }
         let mut name = vec![0u16; name_len as usize];
         let mut domain = vec![0u16; domain_len as usize];
@@ -537,17 +1110,223 @@ fn desktop_account() -> Result<(String, String)> {
             &mut kind,
         ) == 0
         {
-            return Err(std::io::Error::last_os_error()).context("resolve desktop account name");
+            return Err(std::io::Error::last_os_error()).context("resolve account name");
         }
         Ok((
             String::from_utf16_lossy(&name[..name_len as usize]),
             String::from_utf16_lossy(&domain[..domain_len as usize]),
+            sid_bytes,
+            is_service,
         ))
     }
 }
 
+enum ExplorerLookup {
+    None,
+    Unique((String, String)),
+    Ambiguous(String),
+}
+
+fn explorer_session_account() -> ExplorerLookup {
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenSessionId};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    let expected_explorer =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+            .join("explorer.exe")
+            .to_string_lossy()
+            .to_ascii_lowercase();
+    // SAFETY: Snapshot and opened process/token handles are closed before return.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return ExplorerLookup::Ambiguous(
+                "cannot enumerate running processes to detect desktop user".to_string(),
+            );
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut present = Process32FirstW(snapshot, &mut entry) != 0;
+        let mut found: Option<(String, String, Vec<u8>)> = None;
+        while present {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if exe.eq_ignore_ascii_case("explorer.exe") {
+                let proc_handle =
+                    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+                if proc_handle.is_null() {
+                    CloseHandle(snapshot);
+                    return ExplorerLookup::Ambiguous(format!(
+                        "cannot inspect explorer.exe process {}; pass --config with sentinel.user set",
+                        entry.th32ProcessID
+                    ));
+                }
+                let mut image_buf = vec![0u16; 1024];
+                let mut image_len = image_buf.len() as u32;
+                let has_image = QueryFullProcessImageNameW(
+                    proc_handle,
+                    0,
+                    image_buf.as_mut_ptr(),
+                    &mut image_len,
+                ) != 0;
+                if !has_image {
+                    CloseHandle(proc_handle);
+                    CloseHandle(snapshot);
+                    return ExplorerLookup::Ambiguous(format!(
+                        "cannot query image path for explorer.exe process {}; pass --config with sentinel.user set",
+                        entry.th32ProcessID
+                    ));
+                }
+                let image_path =
+                    String::from_utf16_lossy(&image_buf[..image_len as usize]).to_ascii_lowercase();
+                let image_norm = image_path.strip_prefix(r"\\?\").unwrap_or(&image_path);
+                if image_norm != expected_explorer {
+                    CloseHandle(proc_handle);
+                    present = Process32NextW(snapshot, &mut entry) != 0;
+                    continue;
+                }
+                let mut token = std::ptr::null_mut();
+                let opened = OpenProcessToken(proc_handle, TOKEN_QUERY, &mut token) != 0;
+                CloseHandle(proc_handle);
+                if !opened {
+                    CloseHandle(snapshot);
+                    return ExplorerLookup::Ambiguous(format!(
+                        "cannot open token for explorer.exe process {}; pass --config with sentinel.user set",
+                        entry.th32ProcessID
+                    ));
+                }
+                let mut session_id = 0u32;
+                let mut ret = 0u32;
+                let has_session = GetTokenInformation(
+                    token,
+                    TokenSessionId,
+                    (&mut session_id as *mut u32).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                    &mut ret,
+                ) != 0;
+                if !has_session {
+                    CloseHandle(token);
+                    CloseHandle(snapshot);
+                    return ExplorerLookup::Ambiguous(format!(
+                        "cannot query session ID for explorer.exe process {}; pass --config with sentinel.user set",
+                        entry.th32ProcessID
+                    ));
+                }
+                if session_id == 0 {
+                    CloseHandle(token);
+                    present = Process32NextW(snapshot, &mut entry) != 0;
+                    continue;
+                }
+                let account = token_user_account(token);
+                CloseHandle(token);
+                let (name, domain, sid_bytes, is_service) = match account {
+                    Ok(acct) => acct,
+                    Err(err) => {
+                        CloseHandle(snapshot);
+                        return ExplorerLookup::Ambiguous(format!(
+                            "cannot resolve owner of explorer.exe process {} ({err}); pass --config with sentinel.user set",
+                            entry.th32ProcessID
+                        ));
+                    }
+                };
+                if !is_service {
+                    match &found {
+                        None => found = Some((name, domain, sid_bytes)),
+                        Some((_, _, prev_sid))
+                            if sentinel_core::windows_trust::sids_equal(prev_sid, &sid_bytes) => {}
+                        Some(_) => {
+                            CloseHandle(snapshot);
+                            return ExplorerLookup::Ambiguous(
+                                "multiple interactive desktop users are signed in; pass --config with sentinel.user set"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+            present = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        match found {
+            Some((name, domain, _)) => ExplorerLookup::Unique((name, domain)),
+            None => ExplorerLookup::None,
+        }
+    }
+}
+
+fn desktop_account() -> Result<(String, String)> {
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    // SAFETY: All Win32 handles are checked and closed cleanly.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        // Tier 1: interactive desktop shell window.
+        let shell = GetShellWindow();
+        if !shell.is_null() {
+            let mut pid = 0;
+            if GetWindowThreadProcessId(shell, &mut pid) != 0 {
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if !process.is_null() {
+                    let mut token = std::ptr::null_mut();
+                    let ok = OpenProcessToken(process, TOKEN_QUERY, &mut token) != 0;
+                    CloseHandle(process);
+                    if ok {
+                        let account = token_user_account(token);
+                        CloseHandle(token);
+                        if let Ok((name, domain, _, is_service)) = account
+                            && !is_service
+                        {
+                            return Ok((name, domain));
+                        }
+                    }
+                }
+            }
+        }
+        // Tier 2: unique non-Session-0 %SystemRoot%\explorer.exe owner (works over SSH Session 0).
+        match explorer_session_account() {
+            ExplorerLookup::Unique(account) => return Ok(account),
+            ExplorerLookup::Ambiguous(msg) => bail!("{msg}"),
+            ExplorerLookup::None => {}
+        }
+        // Tier 3: current elevated process token (reject service SIDs regardless of Windows locale).
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(std::io::Error::last_os_error()).context("open current process token");
+        }
+        let account = token_user_account(token);
+        CloseHandle(token);
+        let (name, domain, _, is_service) = account?;
+        if is_service {
+            bail!(
+                "could not determine desktop user in Session 0; pass --config with sentinel.user set"
+            );
+        }
+        Ok((name, domain))
+    }
+}
+
 pub(crate) fn launch_gui(cfg: &SentinelConfig) -> Result<()> {
-    launch_desktop_process(&throne_exe(cfg))
+    let exe = throne_exe(cfg);
+    let target = if exe.is_file() {
+        exe
+    } else {
+        find_user_throne_dir(&cfg.sentinel.user)
+            .map(|dir| dir.join("Throne.exe"))
+            .unwrap_or(exe)
+    };
+    launch_desktop_process(&target)
 }
 
 pub(crate) fn launch_desktop_process(exe: &Path) -> Result<()> {
@@ -830,20 +1609,52 @@ pub fn run_switch_mode(
         wait_for_throne_exit(15)?;
         allow_user_data_access(cfg)?;
         launch_gui(cfg)?;
+        let _status = wait_for_api(cfg)?;
     } else {
-        let _app_guard = ensure_throne_executables_not_user_writable(cfg)?;
-        if service_running("ThroneHeadless")? == Some(true) {
-            stop_service("ThroneHeadless")?;
-        } else if let Ok(client) = ThroneClient::from_config(cfg) {
-            let _ = client.shutdown();
+        if !throne_exe(cfg).is_file() {
+            bail!(
+                "Throne executable not found at {}; run 'throne-sentinel install --with-headless' to stage an admin-protected runtime",
+                throne_exe(cfg).display()
+            );
         }
-        wait_for_throne_exit(15)?;
-        set_service_start("ThroneHeadless", true)?;
-        start_service("ThroneHeadless")?;
-    }
-    let status = wait_for_api(cfg)?;
-    if target == "headless" && !status.capabilities.headless {
-        bail!("Throne API is not headless");
+        let _app_guard = ensure_throne_executables_not_user_writable(cfg).with_context(|| {
+            format!(
+                "Throne runtime at {} is not admin-protected; run 'throne-sentinel install --with-headless' first",
+                throne_exe(cfg).display()
+            )
+        })?;
+        let headless_state = service_running("ThroneHeadless")?;
+        let headless_exists = headless_state.is_some();
+        let headless_was_running = headless_state == Some(true);
+        let mut gui_stopped = false;
+        let switch_res = (|| -> Result<()> {
+            if headless_was_running {
+                stop_service("ThroneHeadless")?;
+            } else if previous.is_some()
+                && let Ok(client) = ThroneClient::from_config(cfg)
+            {
+                let _ = client.shutdown();
+                gui_stopped = true;
+            }
+            wait_for_throne_exit(15)?;
+            set_service_start("ThroneHeadless", true)?;
+            start_service("ThroneHeadless")?;
+            let status = wait_for_api(cfg)?;
+            if !status.capabilities.headless {
+                bail!("Throne API is not headless");
+            }
+            Ok(())
+        })();
+        if let Err(err) = switch_res {
+            if headless_exists && !headless_was_running {
+                let _ = stop_service("ThroneHeadless");
+                let _ = set_service_start("ThroneHeadless", false);
+            }
+            if gui_stopped {
+                let _ = launch_gui(cfg);
+            }
+            return Err(err);
+        }
     }
     if let Some(previous) = &previous {
         resume_profile(cfg, previous)?;
@@ -1100,6 +1911,12 @@ fn restore_service(name: &str, snapshot: &ServiceConfigSnapshot) -> Result<()> {
 
 struct InstallRollback {
     swapped: Vec<(PathBuf, Option<PathBuf>)>,
+    config_path: PathBuf,
+    original_config_bytes: Option<Vec<u8>>,
+    original_cfg: SentinelConfig,
+    staged_runtime: Option<StagedRuntime>,
+    app_guard: Option<sentinel_core::windows_trust::TrustGuard>,
+    config_guard: Option<sentinel_core::windows_trust::TrustGuard>,
     sentinel_config: Option<ServiceConfigSnapshot>,
     sentinel_running: bool,
     headless_config: Option<ServiceConfigSnapshot>,
@@ -1107,7 +1924,6 @@ struct InstallRollback {
     gui_stopped: bool,
     guard_touched: bool,
     previous: Option<sentinel_api::ThroneStatus>,
-    cfg: SentinelConfig,
     committed: bool,
 }
 
@@ -1121,6 +1937,29 @@ impl Drop for InstallRollback {
             if let Err(error) = stop_service(name) {
                 errors.push(error.to_string());
             }
+        }
+        // Release directory/file handles before deleting staged files or restoring config.toml.
+        drop(self.app_guard.take());
+        drop(self.config_guard.take());
+        if let Some(mut staged) = self.staged_runtime.take()
+            && let Err(error) = staged.remove()
+        {
+            errors.push(error.to_string());
+        }
+        if let Some(bytes) = &self.original_config_bytes {
+            if let Err(error) = write_protected_config_bytes(&self.config_path, bytes) {
+                errors.push(format!(
+                    "restore config {}: {error}",
+                    self.config_path.display()
+                ));
+            }
+        } else if let Err(error) = std::fs::remove_file(&self.config_path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            errors.push(format!(
+                "remove created config {}: {error}",
+                self.config_path.display()
+            ));
         }
         for (destination, backup) in self.swapped.iter().rev() {
             let failed = destination.with_extension(format!("failed.{}", std::process::id()));
@@ -1166,11 +2005,11 @@ impl Drop for InstallRollback {
             }
         }
         if self.gui_stopped {
-            let result = launch_gui(&self.cfg)
-                .and_then(|()| wait_for_api(&self.cfg))
+            let result = launch_gui(&self.original_cfg)
+                .and_then(|()| wait_for_api(&self.original_cfg))
                 .and_then(|_| {
                     if let Some(previous) = &self.previous {
-                        resume_profile(&self.cfg, previous)
+                        resume_profile(&self.original_cfg, previous)
                     } else {
                         Ok(())
                     }
@@ -1185,7 +2024,12 @@ impl Drop for InstallRollback {
     }
 }
 
-pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Result<()> {
+pub fn run_install(
+    cfg: &SentinelConfig,
+    with_headless: bool,
+    yes: bool,
+    explicit_config: Option<&Path>,
+) -> Result<()> {
     if !is_root() {
         bail!("run install as an elevated administrator");
     }
@@ -1230,15 +2074,31 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Res
     } else {
         None
     };
+    let original_config_bytes = if existing_config_guard.is_some() {
+        Some(
+            std::fs::read(&config)
+                .with_context(|| format!("snapshot config {}", config.display()))?,
+        )
+    } else {
+        None
+    };
     protect_data_dir(data)?;
     std::fs::create_dir_all(data.join("logs"))?;
     let _staging_guard = ensure_private_staging_parent(&data.join("tmp"))?;
     if existing_config_guard.is_none() {
         let mut initial = cfg.clone();
         initial.firewall.interface = "auto".to_string();
-        initial.sentinel.user = desktop_account()
-            .context("identify the desktop user for the initial configuration")?
-            .0;
+        initial.sentinel.user = if let Some(user) = explicit_config
+            .map(explicit_config_user)
+            .transpose()?
+            .flatten()
+        {
+            user
+        } else {
+            desktop_account()
+                .context("identify the desktop user for the initial configuration")?
+                .0
+        };
         if !sentinel_core::config::is_safe_username(&initial.sentinel.user) {
             bail!("desktop account name is not supported by sentinel.user");
         }
@@ -1246,24 +2106,15 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Res
         let mut file = create_protected_file(&config, false)?;
         file.write_all(toml::to_string_pretty(&initial)?.as_bytes())?;
     }
-    let _config_guard = if let Some(guard) = existing_config_guard {
+    let config_guard = Some(if let Some(guard) = existing_config_guard {
         guard
     } else {
         sentinel_core::windows_trust::validate_config_path(&config)?
-    };
-    let effective = SentinelConfig::load_for_daemon(Some(&config))?;
-    let cfg = &effective;
-    let throne = throne_exe(cfg);
-    if with_headless && !throne.is_file() {
-        bail!("Throne executable not found: {}", throne.display());
-    }
-    let _app_guard = if with_headless {
-        Some(ensure_throne_executables_not_user_writable(cfg)?)
-    } else {
-        None
-    };
+    });
+    let mut effective = SentinelConfig::load_for_daemon(Some(&config))?;
+    let original_cfg = effective.clone();
     let previous = if with_headless {
-        ThroneClient::from_config(cfg)
+        ThroneClient::from_config(&effective)
             .and_then(|client| client.status())
             .ok()
     } else {
@@ -1274,6 +2125,12 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Res
     let headless_running = headless_state == Some(true);
     let mut rollback = InstallRollback {
         swapped: Vec::new(),
+        config_path: config.clone(),
+        original_config_bytes,
+        original_cfg,
+        staged_runtime: None,
+        app_guard: None,
+        config_guard,
         sentinel_config: snapshot_service("ThroneSentinel")?,
         sentinel_running: sentinel_state == Some(true),
         headless_config: snapshot_service("ThroneHeadless")?,
@@ -1281,7 +2138,6 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Res
         gui_stopped: false,
         guard_touched: false,
         previous: previous.clone(),
-        cfg: cfg.clone(),
         committed: false,
     };
     stop_service("ThroneHeadless")?;
@@ -1289,12 +2145,28 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Res
     if with_headless {
         if !headless_running
             && previous.is_some()
-            && let Ok(client) = ThroneClient::from_config(cfg)
+            && let Ok(client) = ThroneClient::from_config(&effective)
         {
             client.shutdown()?;
             rollback.gui_stopped = true;
         }
         wait_for_throne_exit(15)?;
+        drop(rollback.config_guard.take());
+        let (staged, config_rewritten) =
+            ensure_protected_headless_runtime(&mut effective, &config, yes)?;
+        rollback.staged_runtime = staged;
+        rollback.config_guard = Some(sentinel_core::windows_trust::validate_config_path(&config)?);
+        if config_rewritten {
+            effective = SentinelConfig::load_for_daemon(Some(&config))?;
+        }
+    }
+    let cfg = &effective;
+    let throne = throne_exe(cfg);
+    if with_headless && !throne.is_file() {
+        bail!("Throne executable not found: {}", throne.display());
+    }
+    if with_headless {
+        rollback.app_guard = Some(ensure_throne_executables_not_user_writable(cfg)?);
     }
     for name in [
         "throne-sentinel.exe",
@@ -1389,6 +2261,9 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, _yes: bool) -> Res
         .context("headless service installation failed")?;
     }
     registry_integration(true, bin.join("throne-sentinel-tray.exe").is_file())?;
+    if let Some(staged) = &mut rollback.staged_runtime {
+        staged.armed = false;
+    }
     rollback.committed = true;
     Ok(())
 }
@@ -1454,7 +2329,8 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
         BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ, GetFileInformationByHandle, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle, OPEN_EXISTING, READ_CONTROL,
+        WRITE_DAC,
     };
     let data = cfg.resolve_windows_throne_data_dir();
     if !data.is_dir() {
@@ -1479,24 +2355,35 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
     if !config.join("api.key").is_file() && !config.join("throne.db").is_file() {
         return Ok(());
     }
+    let pinned_config = pin_ancestors_no_reparse(&config)?;
+    let expected_config_final = normalized_final_handle_path(
+        pinned_config
+            .last()
+            .context("missing pinned Throne config directory")?
+            .as_raw_handle(),
+    )?;
     let path = wide(&config.to_string_lossy());
-    let (name, domain) = desktop_account()?;
-    if !name.eq_ignore_ascii_case(&cfg.sentinel.user) {
-        bail!("desktop account does not match sentinel.user");
+    if !sentinel_core::config::is_safe_username(&cfg.sentinel.user) {
+        bail!("invalid sentinel.user: {}", cfg.sentinel.user);
     }
-    let account = if domain.is_empty() {
-        name
-    } else {
-        format!(r"{domain}\{name}")
-    };
-    let mut user = wide(&account);
+    let sid_bytes = sentinel_core::windows_trust::resolve_local_user_sid(&cfg.sentinel.user)?;
+    let mut sid_words = vec![0u32; sid_bytes.len().div_ceil(std::mem::size_of::<u32>())];
+    // SAFETY: `sid_words` owns at least `sid_bytes.len()` u32-aligned bytes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            sid_bytes.as_ptr(),
+            sid_words.as_mut_ptr().cast::<u8>(),
+            sid_bytes.len(),
+        );
+    }
     // SAFETY: Path is NUL-terminated. Open the directory itself without following a reparse point.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
             READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
             std::ptr::null(),
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
@@ -1520,6 +2407,14 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
         != FILE_ATTRIBUTE_DIRECTORY
     {
         bail!("shared Throne config path must be a directory without reparse points");
+    }
+    let actual_config_final = normalized_final_handle_path(handle.as_raw_handle())?;
+    if actual_config_final != expected_config_final {
+        bail!(
+            "shared Throne config final path mismatch (expected {}, got {})",
+            expected_config_final,
+            actual_config_final
+        );
     }
     // SAFETY: The handle remains live. Security APIs allocate descriptors and ACLs freed with LocalFree.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -1555,9 +2450,9 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
             grfAccessMode: GRANT_ACCESS,
             grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
             Trustee: TRUSTEE_W {
-                TrusteeForm: TRUSTEE_IS_NAME,
+                TrusteeForm: TRUSTEE_IS_SID,
                 TrusteeType: TRUSTEE_IS_USER,
-                ptstrName: user.as_mut_ptr(),
+                ptstrName: sid_words.as_mut_ptr().cast(),
                 ..Default::default()
             },
         };
@@ -1769,4 +2664,115 @@ fn protect_data_dir(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlists_only_runtime_files_and_known_subdirs() {
+        for exe in [
+            "Throne.exe",
+            "ThroneCore.exe",
+            "Core.exe",
+            "sing-box.exe",
+            "xray.exe",
+            "updater.exe",
+            "libcronet.dll",
+        ] {
+            assert_eq!(is_allowed_runtime_root_file(exe), Some(true), "root {exe}");
+        }
+        assert_eq!(is_allowed_runtime_root_file("qt.conf"), Some(false));
+        assert_eq!(is_allowed_runtime_root_file("throne_ru.qm"), Some(false));
+        for skip in [
+            "Throne.pdb",
+            "unins000.exe",
+            "unins000.dat",
+            ".lock",
+            "setup.ps1",
+            "helper.bat",
+            "notes.txt",
+        ] {
+            assert_eq!(is_allowed_runtime_root_file(skip), None, "skip {skip}");
+        }
+        assert_eq!(
+            is_allowed_runtime_subdir_file("core", "ThroneCore.exe"),
+            Some(true)
+        );
+        assert_eq!(
+            is_allowed_runtime_subdir_file("rule-sets", "geoip.srs"),
+            Some(false)
+        );
+        assert_eq!(
+            is_allowed_runtime_subdir_file("platforms", "qwindows.dll"),
+            Some(true)
+        );
+        assert_eq!(is_allowed_runtime_subdir_file("config", "throne.db"), None);
+        assert_eq!(
+            is_allowed_runtime_subdir_file("platforms", "evil.exe"),
+            None
+        );
+    }
+
+    #[test]
+    fn staged_runtime_cleans_up_only_when_armed() {
+        let root = tempfile::tempdir().unwrap();
+        let armed_dir = root.path().join("armed");
+        std::fs::create_dir(&armed_dir).unwrap();
+        std::fs::write(armed_dir.join("Throne.exe"), b"x").unwrap();
+        {
+            let _guard = StagedRuntime {
+                path: armed_dir.clone(),
+                armed: true,
+            };
+        }
+        assert!(!armed_dir.exists());
+
+        let disarmed_dir = root.path().join("disarmed");
+        std::fs::create_dir(&disarmed_dir).unwrap();
+        {
+            let _guard = StagedRuntime {
+                path: disarmed_dir.clone(),
+                armed: false,
+            };
+        }
+        assert!(disarmed_dir.exists());
+    }
+
+    #[test]
+    fn explicit_config_user_filters_invalid_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cfg.toml");
+        std::fs::write(&file, "[throne]\napi_addr = \"127.0.0.1:9095\"\n").unwrap();
+        assert_eq!(explicit_config_user(&file).unwrap(), None);
+        std::fs::write(&file, "[sentinel]\nuser = \"\"\n").unwrap();
+        assert_eq!(explicit_config_user(&file).unwrap(), None);
+        std::fs::write(&file, "[sentinel]\nuser = \"Admin\"\n").unwrap();
+        assert_eq!(
+            explicit_config_user(&file).unwrap().as_deref(),
+            Some("Admin")
+        );
+        for bad in ["SYSTEM", "system", "root", "../bad"] {
+            std::fs::write(&file, format!("[sentinel]\nuser = \"{bad}\"\n")).unwrap();
+            assert!(explicit_config_user(&file).is_err(), "must reject {bad}");
+        }
+        std::fs::write(&file, "not valid toml = [").unwrap();
+        assert!(explicit_config_user(&file).is_err());
+    }
+
+    #[test]
+    fn pinned_directory_blocks_rename() {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("leaf");
+        let renamed = root.path().join("moved");
+        std::fs::create_dir(&sub).unwrap();
+        let pin = pin_directory_no_reparse(&sub).expect("pin leaf directory");
+        assert!(
+            std::fs::rename(&sub, &renamed).is_err(),
+            "rename must fail while pinned without FILE_SHARE_DELETE"
+        );
+        drop(pin);
+        std::fs::rename(&sub, &renamed).expect("rename succeeds after dropping pin");
+    }
 }
