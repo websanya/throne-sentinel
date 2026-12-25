@@ -33,6 +33,7 @@
 - [Windows setup guide (RU)](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md): Russian Windows setup and firewall reference
 - [Security policy](https://github.com/websanya/throne-sentinel/blob/main/SECURITY.md): Threat model, localhost UI hardening, and private vulnerability reporting
 - [Homebrew tap](https://github.com/websanya/homebrew-tap): `websanya/homebrew-tap` formula for macOS installation
+- [Scoop bucket](https://github.com/websanya/scoop-bucket): `websanya/scoop-bucket` bucket with the Windows Scoop manifest
 
 ## Related projects and author
 - [websanya Open Source Hub](https://websanya.github.io/): Root GitHub Pages catalog of Alexander Goncharov's open-source projects

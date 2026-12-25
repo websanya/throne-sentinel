@@ -30,6 +30,7 @@ BASE_URL = "https://websanya.github.io/throne-sentinel/"
 RU_URL = "https://websanya.github.io/throne-sentinel/ru/"
 REPO_URL = "https://github.com/websanya/throne-sentinel"
 TAP_URL = "https://github.com/websanya/homebrew-tap"
+SCOOP_BUCKET_URL = "https://github.com/websanya/scoop-bucket"
 RELEASE_TAG_URL = f"{REPO_URL}/releases/tag/v{RELEASE_VERSION}"
 RELEASE_DOWNLOAD_URL = f"{REPO_URL}/releases/download/v{RELEASE_VERSION}"
 DOWNLOAD_ARM64_URL = f"{RELEASE_DOWNLOAD_URL}/throne-sentinel-v{RELEASE_VERSION}-macos-arm64.zip"
@@ -174,7 +175,7 @@ COPY = {
         ],
         "sec_install_title": "Install on macOS, Linux or Windows",
         "sec_install_intro": (
-            "Use Homebrew on macOS, the .deb package on Debian and Ubuntu, or a ZIP on Windows. Enable the Throne API on "
+            "Use Homebrew on macOS, the .deb package on Debian and Ubuntu, or Scoop or a standalone ZIP on Windows. Enable the Throne API on "
             "127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path "
             "before starting the service."
         ),
@@ -190,6 +191,18 @@ COPY = {
                 "Debian / Ubuntu (.deb)",
                 DEB_INSTALL,
                 "The example uses amd64. On ARM, use the arm64 package. On a fresh install, start the service after editing the config.",
+            ),
+            (
+                "scoop",
+                "Scoop (Windows)",
+                f"scoop bucket add websanya {SCOOP_BUCKET_URL}\n"
+                "scoop install websanya/throne-sentinel\n"
+                "throne-sentinel install\n"
+                "throne-sentinel verify",
+                "Run throne-sentinel install and throne-sentinel verify in an Administrator PowerShell "
+                "(use --with-headless to register ThroneHeadless too). After scoop update throne-sentinel, "
+                "re-run install and verify elevated so the service copy updates. Run throne-sentinel uninstall "
+                "elevated before removing the package via Scoop.",
             ),
             (
                 "windows",
@@ -406,9 +419,9 @@ COPY = {
         ],
         "sec_install_title": "Установка на macOS, Linux и Windows",
         "sec_install_intro": (
-            "На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows скачайте ZIP-архив. Включите локальный API "
+            "На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows используйте Scoop или скачайте ZIP-архив. Включите локальный API "
             "Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы "
-            "укажите sentinel.user и путь к Throne.",
+            "укажите sentinel.user и путь к Throne."
         ),
         "tabs": [
             (
@@ -422,6 +435,18 @@ COPY = {
                 "Debian / Ubuntu (.deb)",
                 DEB_INSTALL,
                 "В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.",
+            ),
+            (
+                "scoop",
+                "Scoop (Windows)",
+                f"scoop bucket add websanya {SCOOP_BUCKET_URL}\n"
+                "scoop install websanya/throne-sentinel\n"
+                "throne-sentinel install\n"
+                "throne-sentinel verify",
+                "Команды throne-sentinel install и throne-sentinel verify выполняйте в PowerShell от имени "
+                "администратора (добавьте --with-headless для регистрации ThroneHeadless). После "
+                "scoop update throne-sentinel снова выполните install и verify от имени администратора, чтобы "
+                "обновилась служба. Перед удалением через Scoop выполните throne-sentinel uninstall от имени администратора.",
             ),
             (
                 "windows",
@@ -1144,6 +1169,7 @@ def render_llms_txt() -> str:
 - [Windows setup guide (RU)]({WINDOWS_GUIDE_RU_URL}): Russian Windows setup and firewall reference
 - [Security policy]({REPO_URL}/blob/main/SECURITY.md): Threat model, localhost UI hardening, and private vulnerability reporting
 - [Homebrew tap]({TAP_URL}): `websanya/homebrew-tap` formula for macOS installation
+- [Scoop bucket]({SCOOP_BUCKET_URL}): `websanya/scoop-bucket` bucket with the Windows Scoop manifest
 
 ## Related projects and author
 - [websanya Open Source Hub]({HUB_ORIGIN}): Root GitHub Pages catalog of Alexander Goncharov's open-source projects
@@ -1185,7 +1211,7 @@ def render_markdown_mirror(lang: str) -> str:
             lines.append("")
             lines.append(plain_ascii_spaces(c["windows_status"]))
             lines.append("")
-        lines.append("```powershell" if tid == "windows" else "```bash")
+        lines.append("```powershell" if tid in ("windows", "scoop") else "```bash")
         lines.append(tcmd)
         lines.append("```")
         lines.append("")

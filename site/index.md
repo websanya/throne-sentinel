@@ -20,7 +20,7 @@ Runs in the macOS menu bar or the Linux or Windows system tray. Serves the Battl
 
 ## Install on macOS, Linux or Windows
 
-Use Homebrew on macOS, the .deb package on Debian and Ubuntu, or a ZIP on Windows. Enable the Throne API on 127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path before starting the service.
+Use Homebrew on macOS, the .deb package on Debian and Ubuntu, or Scoop or a standalone ZIP on Windows. Enable the Throne API on 127.0.0.1:9095. On Linux, run Throne in TUN mode and set sentinel.user and the Throne path before starting the service.
 
 ### Homebrew (macOS)
 
@@ -47,6 +47,17 @@ throne-sentinel verify
 ```
 
 The example uses amd64. On ARM, use the arm64 package. On a fresh install, start the service after editing the config.
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+throne-sentinel install
+throne-sentinel verify
+```
+
+Run throne-sentinel install and throne-sentinel verify in an Administrator PowerShell (use --with-headless to register ThroneHeadless too). After scoop update throne-sentinel, re-run install and verify elevated so the service copy updates. Run throne-sentinel uninstall elevated before removing the package via Scoop.
 
 ### Windows (ZIP)
 

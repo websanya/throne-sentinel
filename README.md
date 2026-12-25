@@ -124,9 +124,24 @@ See the [Linux setup guide](docs/linux-nftables.md) for TUN mode, systemd servic
 
 ## Installation (Windows)
 
+Start Throne with its local API enabled on `127.0.0.1:9095`.
+
+### Scoop
+
+```powershell
+scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+throne-sentinel install
+throne-sentinel verify
+```
+
+Run `throne-sentinel install` and `throne-sentinel verify` in an Administrator PowerShell (use `--with-headless` to register `ThroneHeadless` too). Scoop updates only its portable folder, so after `scoop update throne-sentinel`, re-run `throne-sentinel install` and `throne-sentinel verify` elevated to update the service copy in `C:\Program Files\Throne Sentinel\bin\`. Before `scoop uninstall throne-sentinel`, run `throne-sentinel uninstall` elevated so services and WFP filters are removed cleanly.
+
+### GitHub Releases (standalone ZIP)
+
 Download `throne-sentinel-v0.4.1-windows-amd64.zip` (x64) or `throne-sentinel-v0.4.1-windows-arm64.zip` (ARM64). Compare the archive's SHA-256 with `SHA256SUMS.txt` before extracting it. [Release v0.4.1](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1)
 
-Start Throne with its local API enabled on `127.0.0.1:9095`. Open PowerShell as administrator in the extracted directory.
+Open PowerShell as administrator in the extracted directory.
 
 ```powershell
 .\throne-sentinel.exe install

@@ -293,11 +293,12 @@
 
       <section id="install">
         <h2>Установка на macOS, Linux и Windows</h2>
-        <p class="section-intro">(&#x27;На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows скачайте ZIP-архив. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.&#x27;,)</p>
+        <p class="section-intro">На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows используйте Scoop или скачайте ZIP-архив. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.</p>
         <div class="panel">
           <div class="tablist" role="tablist" aria-label="Установка на macOS, Linux и Windows" hidden>
           <button type="button" class="tab-btn" role="tab" id="tab-homebrew" aria-controls="panel-homebrew" aria-selected="true" tabindex="0">Homebrew (macOS)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-deb" aria-controls="panel-deb" aria-selected="false" tabindex="-1">Debian / Ubuntu (.deb)</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-scoop" aria-controls="panel-scoop" aria-selected="false" tabindex="-1">Scoop (Windows)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows (ZIP)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false" tabindex="-1">Архив (macOS)</button>
           <button type="button" class="tab-btn" role="tab" id="tab-source" aria-controls="panel-source" aria-selected="false" tabindex="-1">Сборка из исходников (macOS)</button>
@@ -331,6 +332,19 @@ sudo systemctl enable --now throne-sentineld.service &amp;&amp;
 throne-sentinel verify</code></pre>
           </div>
           <p class="section-intro">В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.</p>
+        </div>
+        <div class="tab-panel" role="tabpanel" id="panel-scoop" aria-labelledby="tab-scoop">
+          <div class="code-block">
+            <div class="code-bar">
+              <span>Scoop (Windows)</span>
+              <button type="button" class="copy-btn" data-copy-target="code-install-scoop">Копировать</button>
+            </div>
+            <pre><code id="code-install-scoop">scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+throne-sentinel install
+throne-sentinel verify</code></pre>
+          </div>
+          <p class="section-intro">Команды throne-sentinel install и throne-sentinel verify выполняйте в PowerShell от имени администратора (добавьте --with-headless для регистрации ThroneHeadless). После scoop update throne-sentinel снова выполните install и verify от имени администратора, чтобы обновилась служба. Перед удалением через Scoop выполните throne-sentinel uninstall от имени администратора.</p>
         </div>
         <div class="tab-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows">
           <p class="section-intro">Скачайте ZIP для x64 (amd64) или ARM64 и перед распаковкой сверьте SHA-256 по SHA256SUMS.txt. Запустите Throne с включенным локальным API и откройте PowerShell от имени администратора в каталоге с распакованными файлами.</p>
