@@ -13,9 +13,7 @@ use windows_sys::Win32::{
     },
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation,
-        Authorization::{
-            ConvertSidToStringSidW, ConvertStringSidToSidW, GetSecurityInfo, SE_FILE_OBJECT,
-        },
+        Authorization::{ConvertStringSidToSidW, GetSecurityInfo, SE_FILE_OBJECT},
         CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
         GetLengthSid, GetTokenInformation, INHERIT_ONLY_ACE, IsValidSid, IsWellKnownSid,
         LookupAccountNameW, OWNER_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE, SidTypeUser,
@@ -480,36 +478,37 @@ pub fn resolve_local_user_sid(username: &str) -> Result<Vec<u8>> {
     Ok(sid)
 }
 
+/// Formats raw binary SID bytes into canonical SDDL string form without raw pointer reads.
+fn format_sid_string(sid: &[u8]) -> Option<String> {
+    if sid.len() < 8 {
+        return None;
+    }
+    let rev = sid[0];
+    let sub_count = usize::from(sid[1]);
+    if sub_count > 15 || sid.len() != 8 + sub_count * 4 {
+        return None;
+    }
+    let authority = u64::from_be_bytes([0, 0, sid[2], sid[3], sid[4], sid[5], sid[6], sid[7]]);
+    let mut out = if authority >= (1u64 << 32) {
+        format!("S-{rev}-0x{authority:012X}")
+    } else {
+        format!("S-{rev}-{authority}")
+    };
+    for chunk in sid[8..].chunks_exact(4) {
+        let sub = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        use std::fmt::Write;
+        let _ = write!(&mut out, "-{sub}");
+    }
+    Some(out)
+}
+
 /// Profile directory of a local user, read from HKLM ProfileList via the account SID.
 pub fn resolve_user_profile_dir(username: &str) -> Option<PathBuf> {
     let sid = resolve_local_user_sid(username).ok()?;
-    let sid_words = copy_aligned_sid(&sid);
-    let mut sid_text: *mut u16 = ptr::null_mut();
-    // SAFETY: `sid_words` is a u32-aligned copy of a valid SID; `sid_text` receives a LocalAlloc'd string.
-    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    if unsafe { ConvertSidToStringSidW(sid_words.as_ptr().cast_mut().cast(), &mut sid_text) } == 0
-        || sid_text.is_null()
-    {
-        return None;
-    }
-    let _sid_text = Local(sid_text.cast());
-    // SAFETY: `sid_text` is a valid non-null pointer to a NUL-terminated wide string owned by `_sid_text`.
-    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    let sid_wide = unsafe {
-        const MAX_SID_TEXT_LEN: usize = 256;
-        let units = std::slice::from_raw_parts(sid_text, MAX_SID_TEXT_LEN);
-        let len = units.iter().position(|&unit| unit == 0)?;
-        if len == 0 {
-            return None;
-        }
-        units[..len].to_vec()
-    };
-    let mut key_path = wide(OsStr::new(
-        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\",
-    ));
-    key_path.truncate(key_path.len() - 1);
-    key_path.extend_from_slice(&sid_wide);
-    key_path.push(0);
+    let sid_str = format_sid_string(&sid)?;
+    let key_path = wide(OsStr::new(&format!(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid_str}"
+    )));
     let mut key = ptr::null_mut();
     // SAFETY: `key_path` is NUL-terminated; `key` receives the opened key handle.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
@@ -792,5 +791,31 @@ mod tests {
         assert!(resolve_local_user_sid("SYSTEM").is_err());
         assert!(resolve_local_user_sid("../bad").is_err());
         assert!(resolve_local_user_sid("").is_err());
+    }
+
+    #[test]
+    fn format_sid_string_round_trips_current_user_sid() {
+        let sid = current_process_user_sid().expect("current process user SID");
+        let text = format_sid_string(&sid).expect("formatted SDDL SID");
+        let text_w = wide(OsStr::new(&text));
+        let mut parsed = ptr::null_mut();
+        // SAFETY: `text_w` is NUL-terminated and `parsed` receives a LocalAlloc'd SID freed by Local.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(text_w.as_ptr(), &mut parsed) },
+            0
+        );
+        assert!(!parsed.is_null());
+        let _parsed = Local(parsed);
+        let aligned = copy_aligned_sid(&sid);
+        // SAFETY: `parsed` and `aligned` both point to live, valid, aligned SIDs.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert_ne!(
+            unsafe { EqualSid(parsed, aligned.as_ptr().cast_mut().cast()) },
+            0
+        );
+        assert_eq!(format_sid_string(&[1, 1, 0, 0]), None);
+        assert_eq!(format_sid_string(&[1, 16, 0, 0, 0, 0, 0, 5]), None);
+        let _ = resolve_user_profile_dir("SYSTEM");
     }
 }
