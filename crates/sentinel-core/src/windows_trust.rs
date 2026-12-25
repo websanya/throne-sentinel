@@ -493,16 +493,17 @@ pub fn resolve_user_profile_dir(username: &str) -> Option<PathBuf> {
         return None;
     }
     let _sid_text = Local(sid_text.cast());
-    let mut sid_wide = Vec::new();
-    // SAFETY: `sid_text` is a valid NUL-terminated wide string owned by the guard above.
+    // SAFETY: `sid_text` is a valid non-null pointer to a NUL-terminated wide string owned by `_sid_text`.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-    unsafe {
-        let mut cursor = sid_text;
-        while *cursor != 0 {
-            sid_wide.push(*cursor);
-            cursor = cursor.add(1);
+    let sid_wide = unsafe {
+        const MAX_SID_TEXT_LEN: usize = 256;
+        let units = std::slice::from_raw_parts(sid_text, MAX_SID_TEXT_LEN);
+        let len = units.iter().position(|&unit| unit == 0)?;
+        if len == 0 {
+            return None;
         }
-    }
+        units[..len].to_vec()
+    };
     let mut key_path = wide(OsStr::new(
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\",
     ));
