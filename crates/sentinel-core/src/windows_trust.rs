@@ -1,21 +1,24 @@
 use anyhow::{Context, Result, bail};
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     mem::size_of,
-    os::windows::ffi::OsStrExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Component, Path, PathBuf, Prefix},
     ptr,
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GENERIC_ALL, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, GENERIC_ALL, GENERIC_WRITE, HANDLE,
+        INVALID_HANDLE_VALUE, LocalFree,
     },
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation,
         Authorization::{ConvertStringSidToSidW, GetSecurityInfo, SE_FILE_OBJECT},
         CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
-        INHERIT_ONLY_ACE, OWNER_SECURITY_INFORMATION, WinBuiltinAdministratorsSid,
-        WinLocalSystemSid,
+        GetLengthSid, GetTokenInformation, INHERIT_ONLY_ACE, IsValidSid, IsWellKnownSid,
+        LookupAccountNameW, OWNER_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE, SidTypeUser,
+        TOKEN_QUERY, TOKEN_USER, TokenUser, WinAnonymousSid, WinBuiltinAdministratorsSid,
+        WinLocalServiceSid, WinLocalSystemSid, WinNetworkServiceSid,
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_APPEND_DATA,
@@ -24,6 +27,13 @@ use windows_sys::Win32::{
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
         FILE_WRITE_DATA, FILE_WRITE_EA, GetFileInformationByHandle, OPEN_EXISTING, READ_CONTROL,
         WRITE_DAC, WRITE_OWNER,
+    },
+    System::{
+        Registry::{
+            HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, REG_EXPAND_SZ, REG_SZ, RegCloseKey,
+            RegOpenKeyExW, RegQueryValueExW,
+        },
+        Threading::{GetCurrentProcess, OpenProcessToken},
     },
 };
 
@@ -44,6 +54,16 @@ impl Drop for Local {
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         unsafe {
             LocalFree(self.0);
+        }
+    }
+}
+struct RegistryKey(HKEY);
+impl Drop for RegistryKey {
+    fn drop(&mut self) {
+        // SAFETY: The key handle was opened by RegOpenKeyExW and is owned by this guard.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            RegCloseKey(self.0);
         }
     }
 }
@@ -289,6 +309,275 @@ pub fn validate_directory_path(path: &Path) -> Result<TrustGuard> {
     Ok(guard)
 }
 
+/// Copies raw SID bytes into a `u32`-aligned buffer; Windows SIDs carry DWORD fields.
+fn copy_aligned_sid(bytes: &[u8]) -> Vec<u32> {
+    let mut words = vec![0u32; bytes.len().div_ceil(size_of::<u32>())];
+    // SAFETY: `words` owns at least `bytes.len()` fresh bytes at u32 alignment; `bytes` is readable to that length.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), words.as_mut_ptr().cast::<u8>(), bytes.len());
+    }
+    words
+}
+
+/// True for the LocalSystem, LocalService, NetworkService and Anonymous well-known service SIDs.
+///
+/// # Safety
+///
+/// `sid` must be null or point to a readable, well-formed SID.
+pub unsafe fn is_service_well_known_sid(sid: *mut core::ffi::c_void) -> bool {
+    if sid.is_null() {
+        return false;
+    }
+    // SAFETY: the caller guarantees `sid` is a live SID pointer; IsWellKnownSid only reads it.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        IsWellKnownSid(sid, WinLocalSystemSid) != 0
+            || IsWellKnownSid(sid, WinLocalServiceSid) != 0
+            || IsWellKnownSid(sid, WinNetworkServiceSid) != 0
+            || IsWellKnownSid(sid, WinAnonymousSid) != 0
+    }
+}
+
+/// Compares two raw SID byte slices; empty or invalid slices never compare equal.
+pub fn sids_equal(a: &[u8], b: &[u8]) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let left = copy_aligned_sid(a);
+    let right = copy_aligned_sid(b);
+    let left_ptr = left.as_ptr().cast_mut().cast();
+    let right_ptr = right.as_ptr().cast_mut().cast();
+    // SAFETY: both buffers hold copies of the callers' SID bytes at the alignment IsValidSid and EqualSid require.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        IsValidSid(left_ptr) != 0
+            && IsValidSid(right_ptr) != 0
+            && EqualSid(left_ptr, right_ptr) != 0
+    }
+}
+
+/// Raw SID bytes of the account the current process token runs as.
+pub fn current_process_user_sid() -> Result<Vec<u8>> {
+    let mut token = ptr::null_mut();
+    // SAFETY: GetCurrentProcess returns a valid pseudo handle; OpenProcessToken writes a token handle into `token`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(std::io::Error::last_os_error()).context("OpenProcessToken");
+    }
+    let token = Handle(token);
+    let mut buffer = [0usize;
+        (size_of::<TOKEN_USER>() + SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<usize>())];
+    let mut returned = 0u32;
+    // SAFETY: `buffer` is pointer-aligned with room for a TOKEN_USER holding one SID.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            (buffer.len() * size_of::<usize>()) as u32,
+            &mut returned,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error()).context("GetTokenInformation(TokenUser)");
+    }
+    // SAFETY: GetTokenInformation succeeded and wrote a complete TOKEN_USER into `buffer`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let token_user = unsafe { &*(buffer.as_ptr().cast::<TOKEN_USER>()) };
+    let sid_ptr = token_user.User.Sid;
+    // SAFETY: `sid_ptr` comes from the freshly queried TOKEN_USER and is either null or a valid SID.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if sid_ptr.is_null() || unsafe { IsValidSid(sid_ptr) } == 0 {
+        bail!("process token user has no valid SID");
+    }
+    // SAFETY: `sid_ptr` passed IsValidSid; GetLengthSid only reads the SID header.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let sid_length = unsafe { GetLengthSid(sid_ptr) } as usize;
+    if sid_length == 0 || sid_length > buffer.len() * size_of::<usize>() {
+        bail!("process token user SID length is out of range");
+    }
+    // SAFETY: `sid_ptr` addresses `sid_length` initialized bytes inside the token buffer.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let sid = unsafe { std::slice::from_raw_parts(sid_ptr.cast::<u8>(), sid_length) }.to_vec();
+    Ok(sid)
+}
+
+/// Raw SID bytes for a local user account, rejecting unsafe names and service accounts.
+pub fn resolve_local_user_sid(username: &str) -> Result<Vec<u8>> {
+    if !crate::config::is_safe_username(username) || username.eq_ignore_ascii_case("SYSTEM") {
+        bail!("refusing SID lookup for unsafe or service username: {username:?}");
+    }
+    let name_w = wide(OsStr::new(username));
+    let mut sid_len = 0u32;
+    let mut domain_len = 0u32;
+    let mut account_type = 0;
+    // SAFETY: probe pass with NUL-terminated `name_w`; null buffers query required sizes.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let probe = unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name_w.as_ptr(),
+            ptr::null_mut(),
+            &mut sid_len,
+            ptr::null_mut(),
+            &mut domain_len,
+            &mut account_type,
+        )
+    };
+    if probe == 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) || sid_len == 0 {
+            return Err(error).context("probe account name for SID length");
+        }
+    }
+    let mut sid_buf = vec![0u32; (sid_len as usize).div_ceil(size_of::<u32>())];
+    let mut domain_buf = vec![0u16; domain_len.max(1) as usize];
+    let mut resolved_len = sid_len;
+    let mut resolved_domain_len = domain_buf.len() as u32;
+    // SAFETY: second pass with u32-aligned `sid_buf`, valid `domain_buf`, and NUL-terminated `name_w`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let resolved = unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            name_w.as_ptr(),
+            sid_buf.as_mut_ptr().cast(),
+            &mut resolved_len,
+            domain_buf.as_mut_ptr(),
+            &mut resolved_domain_len,
+            &mut account_type,
+        )
+    };
+    if resolved == 0 {
+        return Err(std::io::Error::last_os_error()).context("resolve account name to SID");
+    }
+    if account_type != SidTypeUser {
+        bail!("{username:?} does not resolve to a user account");
+    }
+    let sid_ptr = sid_buf.as_mut_ptr().cast();
+    // SAFETY: LookupAccountNameW reported success and wrote the SID into the aligned `sid_buf`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { IsValidSid(sid_ptr) } == 0 {
+        bail!("resolved SID for {username:?} is invalid");
+    }
+    // SAFETY: `sid_ptr` is a validated SID.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe { is_service_well_known_sid(sid_ptr) } {
+        bail!("{username:?} resolves to a well-known service SID");
+    }
+    // SAFETY: `sid_ptr` is a validated SID; GetLengthSid only reads the SID header.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let sid_length = unsafe { GetLengthSid(sid_ptr) } as usize;
+    if sid_length == 0 || sid_length > sid_buf.len() * size_of::<u32>() {
+        bail!("resolved SID length for {username:?} is out of range");
+    }
+    // SAFETY: `sid_ptr` addresses `sid_length` initialized bytes inside `sid_buf`.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let sid = unsafe { std::slice::from_raw_parts(sid_ptr.cast::<u8>(), sid_length) }.to_vec();
+    Ok(sid)
+}
+
+/// Formats raw binary SID bytes into canonical SDDL string form without raw pointer reads.
+fn format_sid_string(sid: &[u8]) -> Option<String> {
+    if sid.len() < 8 {
+        return None;
+    }
+    let rev = sid[0];
+    let sub_count = usize::from(sid[1]);
+    if sub_count > 15 || sid.len() != 8 + sub_count * 4 {
+        return None;
+    }
+    let authority = u64::from_be_bytes([0, 0, sid[2], sid[3], sid[4], sid[5], sid[6], sid[7]]);
+    let mut out = if authority >= (1u64 << 32) {
+        format!("S-{rev}-0x{authority:012X}")
+    } else {
+        format!("S-{rev}-{authority}")
+    };
+    for &chunk in sid[8..].as_chunks::<4>().0 {
+        let sub = u32::from_le_bytes(chunk);
+        use std::fmt::Write;
+        let _ = write!(&mut out, "-{sub}");
+    }
+    Some(out)
+}
+
+/// Profile directory of a local user, read from HKLM ProfileList via the account SID.
+pub fn resolve_user_profile_dir(username: &str) -> Option<PathBuf> {
+    let sid = resolve_local_user_sid(username).ok()?;
+    let sid_str = format_sid_string(&sid)?;
+    let key_path = wide(OsStr::new(&format!(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid_str}"
+    )));
+    let mut key = ptr::null_mut();
+    // SAFETY: `key_path` is NUL-terminated; `key` receives the opened key handle.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            key_path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+    } != 0
+    {
+        return None;
+    }
+    let key = RegistryKey(key);
+    let value_name = wide(OsStr::new("ProfileImagePath"));
+    let mut data = [0u16; 512];
+    let mut data_len = (data.len() * size_of::<u16>()) as u32;
+    let mut value_type = 0u32;
+    // SAFETY: `data` is a live u16 buffer of `data_len` bytes; `key` stays open until the guard drops.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let status = unsafe {
+        RegQueryValueExW(
+            key.0,
+            value_name.as_ptr(),
+            ptr::null_mut(),
+            &mut value_type,
+            data.as_mut_ptr().cast(),
+            &mut data_len,
+        )
+    };
+    if status != 0 || (value_type != REG_SZ && value_type != REG_EXPAND_SZ) {
+        return None;
+    }
+    let data_len = (data_len as usize).min(data.len() * size_of::<u16>());
+    let chars = data_len / size_of::<u16>();
+    let end = data[..chars]
+        .iter()
+        .position(|&ch| ch == 0)
+        .unwrap_or(chars);
+    let profile = expand_profile_path(&data[..end]);
+    if profile.as_os_str().is_empty() {
+        None
+    } else {
+        Some(profile)
+    }
+}
+
+/// Expands a leading %SystemDrive% or %SystemRoot% (case-insensitive) from the environment.
+fn expand_profile_path(wide_path: &[u16]) -> PathBuf {
+    let text = String::from_utf16_lossy(wide_path);
+    let lowered = text.to_ascii_lowercase();
+    let (replacement, rest) = if lowered.starts_with("%systemdrive%") {
+        (
+            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string()),
+            &text["%SystemDrive%".len()..],
+        )
+    } else if lowered.starts_with("%systemroot%") {
+        (
+            std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()),
+            &text["%SystemRoot%".len()..],
+        )
+    } else {
+        return PathBuf::from(OsString::from_wide(wide_path));
+    };
+    PathBuf::from(format!("{replacement}{rest}"))
+}
+
 fn directory_identity(handle: HANDLE) -> Result<(u32, u32, u32)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: Handle is open and info is writable.
@@ -450,5 +739,83 @@ mod tests {
         let file = dir.path().join("config.toml");
         std::fs::write(&file, "").unwrap();
         assert!(validate_config_path(&file).is_err());
+    }
+
+    #[test]
+    fn service_well_known_sid_detects_local_system() {
+        let mut sid = [0u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>())];
+        let mut sid_len = SECURITY_MAX_SID_SIZE;
+        // SAFETY: `sid` is a u32-aligned SECURITY_MAX_SID_SIZE buffer for CreateWellKnownSid.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert_ne!(
+            unsafe {
+                CreateWellKnownSid(
+                    WinLocalSystemSid,
+                    ptr::null_mut(),
+                    sid.as_mut_ptr().cast(),
+                    &mut sid_len,
+                )
+            },
+            0
+        );
+        // SAFETY: `sid` holds a freshly created well-known SYSTEM SID.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert!(unsafe { is_service_well_known_sid(sid.as_mut_ptr().cast()) });
+        sid_len = SECURITY_MAX_SID_SIZE;
+        // SAFETY: the same buffer is reused for the Administrators well-known SID.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert_ne!(
+            unsafe {
+                CreateWellKnownSid(
+                    WinBuiltinAdministratorsSid,
+                    ptr::null_mut(),
+                    sid.as_mut_ptr().cast(),
+                    &mut sid_len,
+                )
+            },
+            0
+        );
+        // SAFETY: `sid` now holds the Administrators well-known SID, not a service SID.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert!(!unsafe { is_service_well_known_sid(sid.as_mut_ptr().cast()) });
+    }
+
+    #[test]
+    fn current_process_user_sid_matches_itself() {
+        let sid = current_process_user_sid().expect("current process user SID");
+        assert!(sids_equal(&sid, &sid));
+    }
+
+    #[test]
+    fn resolve_local_user_sid_rejects_system_and_invalid() {
+        assert!(resolve_local_user_sid("SYSTEM").is_err());
+        assert!(resolve_local_user_sid("../bad").is_err());
+        assert!(resolve_local_user_sid("").is_err());
+    }
+
+    #[test]
+    fn format_sid_string_round_trips_current_user_sid() {
+        let sid = current_process_user_sid().expect("current process user SID");
+        let text = format_sid_string(&sid).expect("formatted SDDL SID");
+        let text_w = wide(OsStr::new(&text));
+        let mut parsed = ptr::null_mut();
+        // SAFETY: `text_w` is NUL-terminated and `parsed` receives a LocalAlloc'd SID freed by Local.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(text_w.as_ptr(), &mut parsed) },
+            0
+        );
+        assert!(!parsed.is_null());
+        let _parsed = Local(parsed);
+        let aligned = copy_aligned_sid(&sid);
+        // SAFETY: `parsed` and `aligned` both point to live, valid, aligned SIDs.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        assert_ne!(
+            unsafe { EqualSid(parsed, aligned.as_ptr().cast_mut().cast()) },
+            0
+        );
+        assert_eq!(format_sid_string(&[1, 1, 0, 0]), None);
+        assert_eq!(format_sid_string(&[1, 16, 0, 0, 0, 0, 0, 5]), None);
+        let _ = resolve_user_profile_dir("SYSTEM");
     }
 }

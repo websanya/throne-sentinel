@@ -11,7 +11,7 @@ Sentinel registers a dedicated WFP provider and sublayer named Throne Sentinel. 
 | Weight | Persistent rule |
 | --- | --- |
 | 15 | Permit loopback, DHCP, IPv4 IGMP multicast, and IPv6 link-local and link-local multicast ICMPv6. |
-| 14 | Permit AppIDs for the Throne executables found under `throne.app_path`. |
+| 14 | Permit AppIDs for the executables under `throne.app_path`, the trusted `%ProgramFiles%\Throne Core\<hash>\ThroneCore.exe` (`CoreElevation`), and, when `throne.app_path` is `%ProgramFiles%\Throne` and `Throne.exe` is absent there, only `Throne.exe`, `ThroneCore.exe`, `Core.exe`, and `core\ThroneCore.exe` in the configured user's `%APPDATA%\Throne` or `%LOCALAPPDATA%\Programs\Throne` directory (the user-writable fallback excludes `sing-box.exe` and `xray.exe`, and Sentinel logs a one-time notice when the fallback is active; while active, a process running as that user could place a binary named `ThroneCore.exe` there to match this permit until Throne is installed in `%ProgramFiles%\Throne`). |
 | 13 | Permit recognized active tunnel adapters and adapters listed in `firewall.coexistence.allow_interfaces`. |
 | 12 | Permit destinations in `firewall.allow_cidrs`. |
 | 10 | Block TCP and UDP to remote ports 53 and 853 when `firewall.block_dns_leaks` is enabled. |
@@ -45,7 +45,7 @@ Keep the three executables together. Open an elevated PowerShell in the extracte
 .\throne-sentinel.exe install
 ```
 
-To install and start the headless Throne service as well, use `.\throne-sentinel.exe install --with-headless`. Headless mode requires an existing Throne installation in a directory with trusted ACLs. If Throne is outside `C:\Program Files\Throne`, edit a copy of the bundled `config.toml.example` and pass it with the global `--config` flag before `install` on the first install. For an existing installation, edit the system config.
+To install and start the headless Throne service as well, run `.\throne-sentinel.exe install --with-headless`. Only `install --with-headless`, not `mode headless`, copies an allowlisted admin-owned runtime (executables, DLLs, `core\`, `rule-sets\`, and Qt plugin DLLs, without `config\`, `*.pdb`, or installers) from `%APPDATA%\Throne`, `%LOCALAPPDATA%\Programs\Throne`, or a custom writable `throne.app_path` into `%ProgramFiles%\Throne`. It stages the copy atomically through a protected sibling directory, prints SHA-256 digests for all staged executables and DLLs before moving them into `%ProgramFiles%\Throne` (without authenticating them against a signed manifest), and updates `throne.app_path` in the system `config.toml` while keeping profiles in `%APPDATA%\Throne\config`. Promoting any user-writable source requires confirmation (an interactive `[y/N]` prompt when the caller matches `sentinel.user`, or `--yes` for cross-account and non-interactive runs). The `mode headless` command refuses to start when `throne.app_path` is missing or user-writable, so run `throne-sentinel install --with-headless` first. On first install in Session 0 (over SSH), an explicit `sentinel.user` in `--config` takes priority. Otherwise Sentinel checks the interactive desktop shell window, then the unique signed-in user running `%SystemRoot%\explorer.exe`, and finally the elevated caller token. It stops with an error if multiple interactive desktop users are signed in or only `LocalSystem` is present. If Throne lives outside `%ProgramFiles%\Throne`, `%APPDATA%\Throne`, and `%LOCALAPPDATA%\Programs\Throne`, edit a copy of `config.toml.example` from the release ZIP (or `packaging/windows/config.windows.toml` in a source checkout) and pass it with the global `--config` flag before `install` on the first install. For an existing installation, edit the system config.
 
 The installer copies the executables to `C:\Program Files\Throne Sentinel\bin\` and adds the directory to the machine `PATH`. It registers `ThroneSentinelTray` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` to launch the tray at sign-in.
 
@@ -63,7 +63,7 @@ The local control pipe is `\\.\pipe\throne-sentineld`. Its protected DACL, `D:P(
 
 ## Updates
 
-`self-update` and `update-throne` verify release checksums and require trusted paths and ACLs for the installation. `update-throne` stages a replacement directory next to the installed Throne directory, renames the old directory to a `.prev.<PID>` backup, then renames the staged directory into place. It attempts to restore the previous installation if startup or verification fails.
+`self-update` and `update-throne` verify release checksums and require trusted paths and ACLs for the installation. `update-throne` stages a replacement directory next to the installed Throne directory, renames the old directory to a `.prev.<PID>` backup, then renames the staged directory into place. It attempts to restore the previous installation if startup or verification fails. Once `throne.app_path` points to `%ProgramFiles%\Throne`, `throne-sentinel update-throne` updates that protected copy, and changes made directly in `%APPDATA%\Throne` do not propagate automatically.
 
 `self-update` renames each existing binary to `.prev.<PID>` and writes its replacement with a protected ACL. If the swap or service restart fails, the updater attempts to restore the backups. Each rename is atomic. The full update spans multiple filesystem operations.
 
@@ -83,4 +83,4 @@ Find the Throne Sentinel provider or sublayer in the filter export. `throne-sent
 - Run `throne-sentinel stop` to stop both installed services, set them to manual startup, and clear the guard. `throne-sentinel start` re-enables them.
 - Run `throne-sentinel rollback` to stop the services and clear the guard without changing their startup settings.
 
-Run `throne-sentinel uninstall` to clear the guard and remove the services, installed binaries, machine `PATH` entry, and tray autostart. Windows can defer deletion of running binaries until restart. Add `--purge-config` to remove `C:\ProgramData\Throne Sentinel\`, including the config and logs.
+Run `throne-sentinel uninstall` to clear the guard and remove the services, installed binaries, machine `PATH` entry, and tray autostart. Sentinel is removed, while Throne (the `%ProgramFiles%\Throne` copy when it is staged) and `%APPDATA%\Throne\config` stay intact. Windows can defer deletion of running binaries until restart. Add `--purge-config` to remove `C:\ProgramData\Throne Sentinel\`, including the config and logs.

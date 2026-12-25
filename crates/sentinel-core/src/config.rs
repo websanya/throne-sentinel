@@ -209,6 +209,13 @@ fn default_wan_interface() -> String {
     }
 }
 
+/// Program Files directory, honoring a remapped `ProgramFiles` environment variable.
+pub fn windows_program_files_dir() -> PathBuf {
+    std::env::var_os("ProgramFiles")
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+}
+
 pub fn is_running_as_root() -> bool {
     #[cfg(unix)]
     {
@@ -500,14 +507,22 @@ impl SentinelConfig {
             && !std::env::var("APPDATA")
                 .is_ok_and(|s| s.to_ascii_lowercase().contains("systemprofile"));
         let username = &self.sentinel.user;
-        let user_appdata = (is_safe_username(username) && !username.eq_ignore_ascii_case("SYSTEM"))
-            .then(|| {
-                let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-                PathBuf::from(format!("{drive}\\"))
-                    .join("Users")
-                    .join(username)
-                    .join("AppData")
-            });
+        let user_appdata = if is_safe_username(username) && !username.eq_ignore_ascii_case("SYSTEM")
+        {
+            crate::windows_trust::resolve_user_profile_dir(username)
+                .map(|profile| profile.join("AppData"))
+                .or_else(|| {
+                    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+                    Some(
+                        PathBuf::from(format!("{drive}\\"))
+                            .join("Users")
+                            .join(username)
+                            .join("AppData"),
+                    )
+                })
+        } else {
+            None
+        };
         let appdata = |var, folder| {
             let current = if interactive {
                 std::env::var_os(var)

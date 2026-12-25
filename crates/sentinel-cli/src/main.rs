@@ -716,7 +716,7 @@ fn main() -> Result<()> {
             }
             #[cfg(target_os = "windows")]
             {
-                install_windows::run_install(&cfg, with_headless, yes)?;
+                install_windows::run_install(&cfg, with_headless, yes, cli.config.as_deref())?;
             }
             #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {

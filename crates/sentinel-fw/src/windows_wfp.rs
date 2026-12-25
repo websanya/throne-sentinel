@@ -120,6 +120,7 @@ pub fn resolve_throne_exe_candidates(app_path: &str) -> Vec<PathBuf> {
         candidates.push(path.to_path_buf());
     }
     for name in [
+        "Core.exe",
         "Throne.exe",
         "ThroneCore.exe",
         "sing-box.exe",
@@ -134,14 +135,148 @@ pub fn resolve_throne_exe_candidates(app_path: &str) -> Vec<PathBuf> {
     candidates
 }
 
+#[cfg(windows)]
+pub(super) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+pub fn is_hex8_dir_name(name: &str) -> bool {
+    name.len() == 8 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn user_throne_dirs(system_drive: &str, sentinel_user: &str) -> Vec<PathBuf> {
+    if !sentinel_core::config::is_safe_username(sentinel_user)
+        || sentinel_user.eq_ignore_ascii_case("SYSTEM")
+    {
+        return Vec::new();
+    }
+    let drive = system_drive.trim_end_matches(['\\', '/']);
+    vec![
+        PathBuf::from(format!(
+            "{drive}\\Users\\{sentinel_user}\\AppData\\Roaming\\Throne"
+        )),
+        PathBuf::from(format!(
+            "{drive}\\Users\\{sentinel_user}\\AppData\\Local\\Programs\\Throne"
+        )),
+    ]
+}
+
+pub fn resolve_user_profile_throne_exe_candidates(app_dir: &Path) -> Vec<PathBuf> {
+    [
+        "Throne.exe",
+        "ThroneCore.exe",
+        "Core.exe",
+        "core/ThroneCore.exe",
+    ]
+    .iter()
+    .map(|name| app_dir.join(name))
+    .collect()
+}
+
+#[cfg(windows)]
+fn resolved_user_throne_dirs(sentinel_user: &str) -> Vec<PathBuf> {
+    if !sentinel_core::config::is_safe_username(sentinel_user)
+        || sentinel_user.eq_ignore_ascii_case("SYSTEM")
+    {
+        return Vec::new();
+    }
+    if let Some(profile) = sentinel_core::windows_trust::resolve_user_profile_dir(sentinel_user) {
+        return vec![
+            profile.join("AppData").join("Roaming").join("Throne"),
+            profile
+                .join("AppData")
+                .join("Local")
+                .join("Programs")
+                .join("Throne"),
+        ];
+    }
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+    user_throne_dirs(&drive, sentinel_user)
+}
+
+#[cfg(not(windows))]
+fn resolved_user_throne_dirs(sentinel_user: &str) -> Vec<PathBuf> {
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+    user_throne_dirs(&drive, sentinel_user)
+}
+
+pub fn resolve_core_elevation_candidates(program_files: &Path) -> Vec<PathBuf> {
+    #[cfg(windows)]
+    use std::os::windows::fs::MetadataExt;
+
+    let base = program_files.join("Throne Core");
+    if !base.is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(&base) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_hex8_dir_name(&name) {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        #[cfg(windows)]
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            continue;
+        }
+        let exe = dir.join("ThroneCore.exe");
+        if exe.is_file() {
+            found.push((name, exe));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.into_iter().map(|(_, exe)| exe).collect()
+}
+
+pub(crate) fn is_default_program_files_fallback_active(app_path: &str) -> bool {
+    let default_dir = sentinel_core::config::windows_program_files_dir().join("Throne");
+    let default = default_dir.to_string_lossy();
+    let trimmed = app_path.trim_end_matches(['\\', '/']);
+    trimmed.eq_ignore_ascii_case(default.trim_end_matches(['\\', '/']))
+        && !default_dir.join("Throne.exe").is_file()
+}
+
+pub fn resolve_windows_throne_candidates(app_path: &str, sentinel_user: &str) -> Vec<PathBuf> {
+    let mut candidates = resolve_throne_exe_candidates(app_path);
+    let program_files = sentinel_core::config::windows_program_files_dir();
+    if is_default_program_files_fallback_active(app_path) {
+        for dir in resolved_user_throne_dirs(sentinel_user) {
+            if dir.is_dir() {
+                candidates.extend(resolve_user_profile_throne_exe_candidates(&dir));
+            }
+        }
+    }
+    candidates.extend(resolve_core_elevation_candidates(&program_files));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut deduped = Vec::new();
+    for candidate in candidates {
+        if seen.insert(candidate.to_string_lossy().to_ascii_lowercase()) {
+            deduped.push(candidate);
+        }
+    }
+    deduped
+}
+
 pub struct WindowsWfpBackend {
     throne_app_path: String,
+    sentinel_user: String,
     #[cfg(windows)]
     last_wan: Option<(u64, String)>,
     #[cfg(windows)]
     warned_missing_apps: bool,
     #[cfg(windows)]
     warned_hooks: bool,
+    #[cfg(windows)]
+    warned_user_profile_fallback: bool,
+    #[cfg(windows)]
+    warned_candidates: std::collections::BTreeSet<String>,
 }
 
 impl WindowsWfpBackend {
@@ -151,12 +286,17 @@ impl WindowsWfpBackend {
     pub fn with_throne_app_path(app_path: impl Into<String>) -> Self {
         Self {
             throne_app_path: app_path.into(),
+            sentinel_user: sentinel_core::config::SentinelSection::default().user,
             #[cfg(windows)]
             last_wan: None,
             #[cfg(windows)]
             warned_missing_apps: false,
             #[cfg(windows)]
             warned_hooks: false,
+            #[cfg(windows)]
+            warned_user_profile_fallback: false,
+            #[cfg(windows)]
+            warned_candidates: std::collections::BTreeSet::new(),
         }
     }
 
@@ -183,8 +323,19 @@ impl FirewallBackend for WindowsWfpBackend {
         #[cfg(windows)]
         if self.throne_app_path != path {
             self.warned_missing_apps = false;
+            self.warned_user_profile_fallback = false;
+            self.warned_candidates.clear();
         }
         self.throne_app_path = path.to_string();
+    }
+    fn update_sentinel_user(&mut self, user: &str) {
+        #[cfg(windows)]
+        if self.sentinel_user != user {
+            self.warned_missing_apps = false;
+            self.warned_user_profile_fallback = false;
+            self.warned_candidates.clear();
+        }
+        self.sentinel_user = user.to_string();
     }
     fn render_rules(&self, cfg: &FirewallConfig, bypass_active: bool) -> String {
         if bypass_active {
@@ -192,7 +343,7 @@ impl FirewallBackend for WindowsWfpBackend {
         }
         format!(
             "# WFP filter plan\nprovider={THRONE_SENTINEL_PROVIDER_GUID} sublayer={THRONE_SENTINEL_SUBLAYER_GUID}\nPERSISTENT layers=FWPM_LAYER_ALE_AUTH_CONNECT_V4,FWPM_LAYER_ALE_AUTH_CONNECT_V6\n15 loopback DHCP IGMP NDP\n14 Throne AppIDs: {:?}\n13 Wintun and interfaces: {:?}\n12 allow_cidrs: {:?}\n10 DNS TCP/UDP 53/853 block: {}\n8 LAN: {:?} {:?}\n2 WAN block: {}\n1 action=BLOCK (default-deny)\nBOOTTIME universal sublayer: 15 loopback, 0 action=BLOCK (default-deny)\n",
-            resolve_throne_exe_candidates(&self.throne_app_path),
+            resolve_windows_throne_candidates(&self.throne_app_path, &self.sentinel_user),
             cfg.coexistence.allow_interfaces,
             cfg.allow_cidrs,
             cfg.block_dns_leaks,
@@ -251,12 +402,46 @@ impl FirewallBackend for WindowsWfpBackend {
             if bypass_active {
                 engine.flush()?;
             } else {
-                let apps = app_ids(&self.throne_app_path)?;
+                let apps = app_ids(
+                    &self.throne_app_path,
+                    &self.sentinel_user,
+                    &mut self.warned_candidates,
+                );
                 if apps.is_empty() && !self.warned_missing_apps {
                     eprintln!(
                         "[windows-wfp] no Throne executables found, AppID permits will be added when binaries appear"
                     );
                     self.warned_missing_apps = true;
+                }
+                if !self.warned_user_profile_fallback
+                    && is_default_program_files_fallback_active(&self.throne_app_path)
+                {
+                    let program_files = sentinel_core::config::windows_program_files_dir();
+                    let pf_throne_prefix = format!(
+                        "{}\\",
+                        program_files
+                            .join("Throne")
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                    );
+                    let pf_throne_core_prefix = format!(
+                        "{}\\",
+                        program_files
+                            .join("Throne Core")
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                    );
+                    let outside_program_files = apps.iter().any(|(path, _)| {
+                        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+                        !path.starts_with(&pf_throne_core_prefix)
+                            && !path.starts_with(&pf_throne_prefix)
+                    });
+                    if outside_program_files {
+                        eprintln!(
+                            "[windows-wfp] permitting user-profile Throne GUI path; run 'throne-sentinel install --with-headless' for admin-protected Program Files isolation"
+                        );
+                        self.warned_user_profile_fallback = true;
+                    }
                 }
                 let mut policy = Policy::build(
                     cfg,
@@ -385,6 +570,112 @@ mod tests {
         assert_eq!(
             backend.render_rules(&FirewallConfig::default(), true),
             "# throne-sentinel: temporary timed bypass active\n"
+        );
+    }
+
+    #[test]
+    fn core_exe_candidate_included() {
+        let candidates = resolve_throne_exe_candidates(r"C:\Throne");
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.file_name().is_some_and(|name| name == "Core.exe"))
+        );
+    }
+
+    #[test]
+    fn hex8_dir_name_validation() {
+        assert!(is_hex8_dir_name("0debed2f"));
+        assert!(is_hex8_dir_name("AABBCCDD"));
+        assert!(!is_hex8_dir_name("update-0debed2f"));
+        assert!(!is_hex8_dir_name("0debed2"));
+        assert!(!is_hex8_dir_name("0debed2ff"));
+        assert!(!is_hex8_dir_name("nothex!!"));
+    }
+
+    #[test]
+    fn user_throne_dirs_for_safe_users_only() {
+        let dirs = user_throne_dirs("C:", "Admin");
+        assert_eq!(dirs.len(), 2);
+        assert_eq!(
+            dirs[0],
+            PathBuf::from(r"C:\Users\Admin\AppData\Roaming\Throne")
+        );
+        assert_eq!(
+            dirs[1],
+            PathBuf::from(r"C:\Users\Admin\AppData\Local\Programs\Throne")
+        );
+        assert_eq!(user_throne_dirs(r"C:\", "Admin"), dirs);
+        assert!(user_throne_dirs("C:", "SYSTEM").is_empty());
+        assert!(user_throne_dirs("C:", "system").is_empty());
+        assert!(user_throne_dirs("C:", "../bad").is_empty());
+    }
+
+    #[test]
+    fn user_profile_fallback_candidates_are_gui_only() {
+        let dir = PathBuf::from(r"C:\Users\Admin\AppData\Roaming\Throne");
+        let candidates = resolve_user_profile_throne_exe_candidates(&dir);
+        assert_eq!(
+            candidates,
+            vec![
+                dir.join("Throne.exe"),
+                dir.join("ThroneCore.exe"),
+                dir.join("Core.exe"),
+                dir.join("core/ThroneCore.exe"),
+            ]
+        );
+        for candidate in &candidates {
+            let lowered = candidate.to_string_lossy().to_ascii_lowercase();
+            assert!(
+                !lowered.contains("sing-box") && !lowered.contains("xray"),
+                "user-profile fallback leaked proxy binary: {candidate:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_program_files_fallback_detection() {
+        let program_files = sentinel_core::config::windows_program_files_dir();
+        let default = program_files.join("Throne").to_string_lossy().into_owned();
+        assert!(is_default_program_files_fallback_active(&default));
+        assert!(is_default_program_files_fallback_active(&format!(
+            "{default}\\"
+        )));
+        assert!(is_default_program_files_fallback_active(
+            &default.to_uppercase()
+        ));
+        assert!(!is_default_program_files_fallback_active(r"C:\Throne"));
+    }
+
+    #[test]
+    fn core_elevation_candidates_skip_non_hex_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("Throne Core");
+        for name in ["0debed2f", "update-0debed2f", "nothex!!"] {
+            let sub = base.join(name);
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("ThroneCore.exe"), b"stub").unwrap();
+        }
+        let candidates = resolve_core_elevation_candidates(dir.path());
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0], base.join("0debed2f").join("ThroneCore.exe"));
+    }
+
+    #[test]
+    fn windows_throne_candidates_dedup_case_insensitive() {
+        let candidates = resolve_windows_throne_candidates(r"C:\Throne", "Admin");
+        let mut seen = std::collections::BTreeSet::new();
+        for candidate in &candidates {
+            assert!(
+                seen.insert(candidate.to_string_lossy().to_ascii_lowercase()),
+                "duplicate candidate: {}",
+                candidate.display()
+            );
+        }
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.file_name().is_some_and(|name| name == "Core.exe"))
         );
     }
 }

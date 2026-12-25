@@ -21,6 +21,7 @@ pub trait FirewallBackend: Send + Sync {
     fn ensure_guard(&mut self, cfg: &FirewallConfig, bypass_active: bool) -> Result<GuardSnapshot>;
     fn flush_all(&mut self) -> Result<()>;
     fn update_throne_app_path(&mut self, _path: &str) {}
+    fn update_sentinel_user(&mut self, _user: &str) {}
     /// Emergency best-effort flush of Throne's own native guard anchors (e.g. if Throne API is frozen during bypass/unlock).
     fn flush_native_guards(&mut self) -> Result<()> {
         Ok(())
@@ -30,6 +31,7 @@ pub trait FirewallBackend: Send + Sync {
 pub fn create_platform_backend_for_config(cfg: &SentinelConfig) -> Box<dyn FirewallBackend> {
     let mut backend = create_platform_backend();
     backend.update_throne_app_path(&cfg.throne.app_path);
+    backend.update_sentinel_user(&cfg.sentinel.user);
     backend
 }
 
