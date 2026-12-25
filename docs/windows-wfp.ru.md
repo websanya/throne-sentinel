@@ -59,7 +59,24 @@ Sentinel регистрирует отдельные провайдер и по�
 
 Системный конфиг хранится в `C:\ProgramData\Throne Sentinel\config.toml`, статус демона в `C:\ProgramData\Throne Sentinel\status.json`. При создании конфига установщик записывает учетную запись рабочего стола в `sentinel.user`. CLI и трей без прав администратора могут использовать переопределения из `%APPDATA%\Throne Sentinel\config.toml`. Служба читает системный конфиг.
 
-Релиз собирает манифесты WinGet и Scoop для тех же архивов. Пакеты распаковывают исполняемые файлы. Для регистрации и запуска служб выполните `throne-sentinel install` в терминале с правами администратора.
+Релиз собирает манифест Scoop для тех же архивов. Добавьте Scoop-bucket и установите портативные файлы:
+
+```powershell
+scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+```
+
+После установки выполните `throne-sentinel install` и `throne-sentinel verify` в PowerShell от имени администратора, чтобы зарегистрировать и запустить службы.
+
+Обновление через Scoop заменяет только портативную папку, поэтому после него снова выполните `throne-sentinel install` и `throne-sentinel verify` от имени администратора для обновления копии службы в `C:\Program Files\Throne Sentinel\bin\`:
+
+```powershell
+scoop update throne-sentinel
+```
+
+Перед удалением через `scoop uninstall throne-sentinel` выполните `throne-sentinel uninstall` в PowerShell от имени администратора, чтобы чисто убрать службы, автозапуск и фильтры WFP.
+
+Релиз также формирует манифесты WinGet `1.28.0` для портативных установок, но пакет в `microsoft/winget-pkgs` пока не опубликован.
 
 ## Службы, именованный канал и UAC
 

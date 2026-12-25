@@ -20,7 +20,7 @@
 
 ## Установка на macOS, Linux и Windows
 
-('На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows скачайте ZIP-архив. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.',)
+На macOS используйте Homebrew, на Debian и Ubuntu установите пакет .deb, на Windows используйте Scoop или скачайте ZIP-архив. Включите локальный API Throne на 127.0.0.1:9095. На Linux запустите Throne в режиме TUN, а перед запуском службы укажите sentinel.user и путь к Throne.
 
 ### Homebrew (macOS)
 
@@ -47,6 +47,17 @@ throne-sentinel verify
 ```
 
 В примере пакет для amd64. На ARM установите пакет arm64. При первой установке запустите службу после настройки конфигурации.
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+throne-sentinel install
+throne-sentinel verify
+```
+
+Команды throne-sentinel install и throne-sentinel verify выполняйте в PowerShell от имени администратора (добавьте --with-headless для регистрации ThroneHeadless). После scoop update throne-sentinel снова выполните install и verify от имени администратора, чтобы обновилась служба. Перед удалением через Scoop выполните throne-sentinel uninstall от имени администратора.
 
 ### Windows (ZIP)
 

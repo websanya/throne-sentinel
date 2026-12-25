@@ -15,9 +15,37 @@ SEMVER_RE = re.compile(
 )
 SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 WINGET_VERSION_LIMIT = 128
+MANIFEST_VERSION = "1.28.0"
 REPO = "https://github.com/websanya/throne-sentinel"
 HOMEPAGE = "https://websanya.github.io/throne-sentinel/"
 BINARIES = ("throne-sentinel.exe", "throne-sentineld.exe", "throne-sentinel-tray.exe")
+VERSION_HEADER = (
+    "# yaml-language-server: $schema=https://aka.ms/winget-manifest"
+    f".version.{MANIFEST_VERSION}.schema.json\n\n"
+)
+INSTALLER_HEADER = (
+    "# yaml-language-server: $schema=https://aka.ms/winget-manifest"
+    f".installer.{MANIFEST_VERSION}.schema.json\n\n"
+)
+LOCALE_HEADER = (
+    "# yaml-language-server: $schema=https://aka.ms/winget-manifest"
+    f".defaultLocale.{MANIFEST_VERSION}.schema.json\n\n"
+)
+PUBLISHER_URL = "https://websanya.ru/"
+PUBLISHER_SUPPORT_URL = f"{REPO}/issues"
+LICENSE_URL = f"{REPO}/blob/main/LICENSE"
+DOCUMENTATION_URL = f"{REPO}/blob/main/docs/windows-wfp.md"
+TAGS = ("cli", "firewall", "kill-switch", "proxy", "rust", "vpn", "wfp")
+INSTALLATION_NOTES = (
+    "After installing or upgrading, run 'throne-sentinel install' and 'throne-sentinel verify' "
+    "from an elevated PowerShell window so the service binaries in Program Files stay current. "
+    "Run 'throne-sentinel uninstall' elevated before removing the package."
+)
+SCOOP_NOTES = (
+    "After installing or upgrading, run 'throne-sentinel install' and 'throne-sentinel verify' "
+    "in an elevated PowerShell window so the service binaries in Program Files stay current. "
+    "Run 'throne-sentinel uninstall' elevated before removing the package."
+)
 
 
 def parse_sha256sums(raw: str) -> dict[str, str]:
@@ -50,18 +78,34 @@ def render_manifests(version: str, amd64_sha: str, arm64_sha: str) -> dict[str, 
     base = f"{REPO}/releases/download/{tag}"
     urls = {arch: f"{base}/throne-sentinel-{tag}-windows-{arch}.zip" for arch in ("amd64", "arm64")}
     common = f"PackageIdentifier: websanya.ThroneSentinel\nPackageVersion: {json.dumps(version)}\n"
-    version_yaml = common + "DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.9.0\n"
+    version_yaml = (VERSION_HEADER + common
+                    + f"DefaultLocale: en-US\nManifestType: version\nManifestVersion: {MANIFEST_VERSION}\n")
     files = "".join(f"  - RelativeFilePath: {name}\n" for name in BINARIES)
-    installer_yaml = (common + "InstallerType: zip\nNestedInstallerType: portable\n"
+    installer_yaml = (INSTALLER_HEADER + common
+                      + "InstallerType: zip\nNestedInstallerType: portable\n"
                       + "ArchiveBinariesDependOnPath: true\nNestedInstallerFiles:\n" + files
                       + "Installers:\n"
                       + f'  - Architecture: x64\n    InstallerUrl: {urls["amd64"]}\n    InstallerSha256: "{amd64_sha.upper()}"\n'
+                      + "    Dependencies:\n      PackageDependencies:\n        - PackageIdentifier: Microsoft.VCRedist.2015+.x64\n"
                       + f'  - Architecture: arm64\n    InstallerUrl: {urls["arm64"]}\n    InstallerSha256: "{arm64_sha.upper()}"\n'
-                      + "ManifestType: installer\nManifestVersion: 1.9.0\n")
-    locale_yaml = (common + "PackageLocale: en-US\nPublisher: websanya\nPackageName: Throne Sentinel\n"
-                   + "License: MIT\n" + f"PackageUrl: {HOMEPAGE}\nReleaseNotesUrl: {release}\n"
+                      + "    Dependencies:\n      PackageDependencies:\n        - PackageIdentifier: Microsoft.VCRedist.2015+.arm64\n"
+                      + f"ManifestType: installer\nManifestVersion: {MANIFEST_VERSION}\n")
+    locale_yaml = (LOCALE_HEADER + common
+                   + "PackageLocale: en-US\nPublisher: websanya\n"
+                   + f"PublisherUrl: {PUBLISHER_URL}\nPublisherSupportUrl: {PUBLISHER_SUPPORT_URL}\n"
+                   + "Author: Alexander Goncharov\n"
+                   + "PackageName: Throne Sentinel\n"
+                   + f"PackageUrl: {HOMEPAGE}\n"
+                   + "License: MIT\n"
+                   + f"LicenseUrl: {LICENSE_URL}\n"
+                   + "Moniker: throne-sentinel\n"
+                   + "Tags:\n" + "".join(f"  - {tag}\n" for tag in TAGS)
                    + "ShortDescription: Fail-closed firewall guard and controller for Throne\n"
-                   + "ManifestType: defaultLocale\nManifestVersion: 1.9.0\n")
+                   + f"InstallationNotes: {INSTALLATION_NOTES}\n"
+                   + "Documentations:\n"
+                   + f"  - DocumentLabel: Windows Setup Guide\n    DocumentUrl: {DOCUMENTATION_URL}\n"
+                   + f"ReleaseNotesUrl: {release}\n"
+                   + f"ManifestType: defaultLocale\nManifestVersion: {MANIFEST_VERSION}\n")
     scoop = {
         "version": version,
         "description": "Fail-closed firewall guard and controller for Throne",
@@ -72,6 +116,7 @@ def render_manifests(version: str, amd64_sha: str, arm64_sha: str) -> dict[str, 
             "arm64": {"url": urls["arm64"], "hash": arm64_sha.lower()},
         },
         "bin": list(BINARIES),
+        "notes": SCOOP_NOTES,
         "checkver": {"github": REPO},
         "autoupdate": {
             "architecture": {
@@ -94,12 +139,17 @@ def run_self_test() -> None:
     digests = parse_sha256sums(f"{'A' * 64}  {names[0]}\n{'b' * 64} *dist/{names[1]}\n")
     assert digests == {names[0]: "a" * 64, names[1]: "b" * 64}
     rendered = render_manifests("1.2.3", *digests.values())
+    assert rendered["winget/websanya.ThroneSentinel.yaml"].startswith(VERSION_HEADER)
+    assert rendered["winget/websanya.ThroneSentinel.installer.yaml"].startswith(INSTALLER_HEADER)
+    assert rendered["winget/websanya.ThroneSentinel.locale.en-US.yaml"].startswith(LOCALE_HEADER)
     for suffix, kind in (("", "version"), (".installer", "installer"), (".locale.en-US", "defaultLocale")):
         manifest = rendered[f"winget/websanya.ThroneSentinel{suffix}.yaml"].splitlines()
-        assert manifest[:2] == ["PackageIdentifier: websanya.ThroneSentinel", 'PackageVersion: "1.2.3"']
-        assert manifest[-2:] == [f"ManifestType: {kind}", "ManifestVersion: 1.9.0"]
+        assert manifest[0].startswith("# yaml-language-server: $schema=https://aka.ms/winget-manifest.")
+        assert manifest[1] == ""
+        assert manifest[2:4] == ["PackageIdentifier: websanya.ThroneSentinel", 'PackageVersion: "1.2.3"']
+        assert manifest[-2:] == [f"ManifestType: {kind}", f"ManifestVersion: {MANIFEST_VERSION}"]
     installer = rendered["winget/websanya.ThroneSentinel.installer.yaml"].splitlines()
-    assert installer[2:9] == [
+    assert installer[4:11] == [
         "InstallerType: zip",
         "NestedInstallerType: portable",
         "ArchiveBinariesDependOnPath: true",
@@ -107,16 +157,38 @@ def run_self_test() -> None:
         *(f"  - RelativeFilePath: {name}" for name in BINARIES),
     ]
     base = f"{REPO}/releases/download/v1.2.3"
-    assert installer[9:-2] == [
+    assert installer[11:-2] == [
         "Installers:",
         "  - Architecture: x64",
         f"    InstallerUrl: {base}/{names[0]}",
         f'    InstallerSha256: "{"A" * 64}"',
+        "    Dependencies:",
+        "      PackageDependencies:",
+        "        - PackageIdentifier: Microsoft.VCRedist.2015+.x64",
         "  - Architecture: arm64",
         f"    InstallerUrl: {base}/{names[1]}",
         f'    InstallerSha256: "{"B" * 64}"',
+        "    Dependencies:",
+        "      PackageDependencies:",
+        "        - PackageIdentifier: Microsoft.VCRedist.2015+.arm64",
     ]
+    locale = rendered["winget/websanya.ThroneSentinel.locale.en-US.yaml"].splitlines()
+    assert "PublisherUrl: https://websanya.ru/" in locale
+    assert "PublisherSupportUrl: https://github.com/websanya/throne-sentinel/issues" in locale
+    assert "Author: Alexander Goncharov" in locale
+    assert "LicenseUrl: https://github.com/websanya/throne-sentinel/blob/main/LICENSE" in locale
+    assert "Moniker: throne-sentinel" in locale
+    tag_start = locale.index("Tags:")
+    assert locale[tag_start + 1:tag_start + 1 + len(TAGS)] == [f"  - {tag}" for tag in TAGS]
+    doc_start = locale.index("Documentations:")
+    assert locale[doc_start + 1:doc_start + 3] == [
+        "  - DocumentLabel: Windows Setup Guide",
+        "    DocumentUrl: https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.md",
+    ]
+    assert "ShortDescription: Fail-closed firewall guard and controller for Throne" in locale
+    assert f"InstallationNotes: {INSTALLATION_NOTES}" in locale
     scoop = json.loads(rendered["scoop/throne-sentinel.json"])
+    assert scoop["notes"] == SCOOP_NOTES
     assert scoop["version"] == "1.2.3" and scoop["architecture"]["64bit"]["hash"] == "a" * 64
     assert scoop["architecture"]["arm64"]["hash"] == "b" * 64 and scoop["bin"] == list(BINARIES)
     assert scoop["architecture"]["64bit"]["url"] == f"{base}/{names[0]}"

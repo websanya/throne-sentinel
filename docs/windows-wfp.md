@@ -59,7 +59,24 @@ The installer copies the executables to `C:\Program Files\Throne Sentinel\bin\` 
 
 The system config and status file are `C:\ProgramData\Throne Sentinel\config.toml` and `C:\ProgramData\Throne Sentinel\status.json`. The installer records the desktop account in `sentinel.user` when it creates the config. The non-elevated CLI and tray can use an overlay at `%APPDATA%\Throne Sentinel\config.toml`. The service reads the system config.
 
-The release workflow generates WinGet and Scoop manifests for the same ZIPs. These are portable packages. Run `throne-sentinel install` from an elevated terminal to register and start the services.
+The release workflow renders a Scoop manifest for the same ZIPs. Add the Scoop bucket and install the portable binaries:
+
+```powershell
+scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+```
+
+After installing, run `throne-sentinel install` and `throne-sentinel verify` from an elevated PowerShell window to register and start the services.
+
+Updating through Scoop replaces only the portable folder, so re-run `throne-sentinel install` and `throne-sentinel verify` elevated afterwards to update the service copy in `C:\Program Files\Throne Sentinel\bin\`:
+
+```powershell
+scoop update throne-sentinel
+```
+
+Before removing the package with `scoop uninstall throne-sentinel`, run `throne-sentinel uninstall` from an elevated PowerShell window so services, startup entries, and WFP filters are removed cleanly.
+
+The release also renders WinGet `1.28.0` manifests for portable installs, though the package is not published in `microsoft/winget-pkgs` yet.
 
 ## Services, control pipe, and UAC
 

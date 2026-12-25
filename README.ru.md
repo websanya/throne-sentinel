@@ -124,9 +124,24 @@ sudo ./throne-sentinel install
 
 ## Установка (Windows)
 
+Запустите Throne с включенным локальным API на `127.0.0.1:9095`.
+
+### Scoop
+
+```powershell
+scoop bucket add websanya https://github.com/websanya/scoop-bucket
+scoop install websanya/throne-sentinel
+throne-sentinel install
+throne-sentinel verify
+```
+
+Команды `throne-sentinel install` и `throne-sentinel verify` выполняйте в PowerShell от имени администратора (добавьте `--with-headless`, чтобы зарегистрировать и службу `ThroneHeadless`). Команда `scoop update throne-sentinel` обновляет только портативные файлы Scoop, поэтому после обновления снова выполните `throne-sentinel install` и `throne-sentinel verify` от имени администратора для обновления службы в `C:\Program Files\Throne Sentinel\bin\`. Перед удалением через `scoop uninstall throne-sentinel` выполните `throne-sentinel uninstall` от имени администратора.
+
+### GitHub Releases (автономный ZIP)
+
 Скачайте `throne-sentinel-v0.4.1-windows-amd64.zip` (x64) или `throne-sentinel-v0.4.1-windows-arm64.zip` (ARM64). Перед распаковкой сверьте SHA-256 архива по `SHA256SUMS.txt`. [Релиз v0.4.1](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1)
 
-Запустите Throne с включенным локальным API на `127.0.0.1:9095`. Откройте PowerShell от имени администратора в каталоге с распакованными файлами.
+Откройте PowerShell от имени администратора в каталоге с распакованными файлами.
 
 ```powershell
 .\throne-sentinel.exe install
