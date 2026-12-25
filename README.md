@@ -59,7 +59,7 @@ The diagram shows macOS. For privilege boundaries across platforms, the wire pro
 | `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Released |
 | `v0.3.0` | Linux (`nftables` table `inet throne_sentinel`, `systemd`, `polkit`, `.deb` packages, RPM spec), updated tray and Battle-Card controls | Released |
 | `v0.4.0` | Windows (WFP filters, Windows Services, named pipe, UAC, WinGet and Scoop manifests) | Released |
-| `v0.4.1` | Hardened Windows runtime staging, Session 0 user detection, WFP AppIDs, `windows-sys` 0.101, and physical Windows 11 x64 verification | Current |
+| `v0.4.1` | Windows runtime staging, hardened Session 0 user detection, WFP AppID updates, and physical Windows 11 x64 verification | Current |
 | `v1.0.0` | Native `gpui` desktop UI and signed installers | Planned |
 
 ## Explicit non-goals
@@ -133,9 +133,9 @@ Start Throne with its local API enabled on `127.0.0.1:9095`. Open PowerShell as 
 .\throne-sentinel.exe verify
 ```
 
-Add `--with-headless` to `install` to register and start `ThroneHeadless`. If Throne lives in `%APPDATA%\Throne`, `%LOCALAPPDATA%\Programs\Throne`, or another user-writable path, `install --with-headless` can stage an allowlisted admin-owned copy into `%ProgramFiles%\Throne` (printing SHA-256 digests and asking for confirmation or `--yes`). If Throne is outside those default locations, set its path in a copy of `config.toml.example` and pass `--config` before `install`. See the [Windows setup guide](docs/windows-wfp.md).
+Add `--with-headless` to `install` to register and start `ThroneHeadless`. If Throne lives in `%APPDATA%\Throne` or `%LOCALAPPDATA%\Programs\Throne`, `install --with-headless` can stage an allowlisted admin-owned copy into `%ProgramFiles%\Throne`. It prints SHA-256 digests and requires confirmation or `--yes`. For any other location, set `throne.app_path` in a copy of `config.toml.example` and pass `--config` before `install`. If that path is user-writable, it is staged the same way. See the [Windows setup guide](docs/windows-wfp.md).
 
-Windows binaries are unsigned, so SmartScreen may prompt. Tested in CI on `windows-latest` and on physical Windows 11 x64 hardware with Throne 1.4.7.
+Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI on `windows-latest`. This release was also tested on a physical Windows 11 x64 PC with Throne 1.4.7.
 
 ## Quick start (macOS)
 

@@ -59,7 +59,7 @@ flowchart LR
 | `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | Выпущена |
 | `v0.3.0` | Linux (таблица `nftables` `inet throne_sentinel`, `systemd`, `polkit`, пакеты `.deb`, RPM-спецификация), обновленные действия в трее и Battle-Card | Выпущена |
 | `v0.4.0` | Windows (фильтры WFP, службы Windows, именованный канал, UAC, манифесты WinGet и Scoop) | Выпущена |
-| `v0.4.1` | Усиленный перенос рантайма Windows, определение пользователя в Session 0, AppID в WFP, `windows-sys` 0.101 и проверка на физическом ПК с Windows 11 x64 | Текущая |
+| `v0.4.1` | Копирование рантайма Windows по белому списку, определение пользователя в Session 0, обновления AppID в WFP и проверка на физическом ПК с Windows 11 x64 | Текущая |
 | `v1.0.0` | Нативный интерфейс на `gpui` и подписанные установщики | В планах |
 
 ## Чего инструмент намеренно не делает
@@ -133,7 +133,7 @@ sudo ./throne-sentinel install
 .\throne-sentinel.exe verify
 ```
 
-Флаг `--with-headless` регистрирует и запускает службу `ThroneHeadless`. Если Throne стоит в `%APPDATA%\Throne`, `%LOCALAPPDATA%\Programs\Throne` или другом записываемом пользователем каталоге, `install --with-headless` умеет переносить рантайм по белому списку в `%ProgramFiles%\Throne` (с печатью SHA-256 и подтверждением или `--yes`). Если Throne установлен вне этих каталогов, укажите путь к нему в копии `config.toml.example` из архива и передайте `--config` перед `install`. См. [руководство для Windows](docs/windows-wfp.ru.md).
+Флаг `--with-headless` регистрирует и запускает службу `ThroneHeadless`. Если Throne стоит в `%APPDATA%\Throne` или `%LOCALAPPDATA%\Programs\Throne`, `install --with-headless` может скопировать рантайм по белому списку в `%ProgramFiles%\Throne`, доступный на запись только администраторам. Команда печатает SHA-256 и требует подтверждения или `--yes`. Для любого другого каталога укажите `throne.app_path` в копии `config.toml.example` и передайте `--config` перед `install`. Если этот каталог доступен пользователю на запись, рантайм копируется так же. См. [руководство для Windows](docs/windows-wfp.ru.md).
 
 Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Проверено в CI на `windows-latest` и на физическом ПК с Windows 11 x64 и Throne 1.4.7.
 
