@@ -2152,7 +2152,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sentinel-api"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -2172,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2190,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-daemon"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-fw"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "sentinel-core",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-tray"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "arboard",

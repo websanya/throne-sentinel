@@ -4,6 +4,24 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-25
+
+Windows headless runtime staging, Session 0 user detection, and WFP AppID resolution are hardened based on physical Windows 11 x64 field testing. Dependencies and CI workflows are refreshed.
+
+### Changed
+
+- Hardened Windows `install --with-headless` runtime staging from user-writable `%APPDATA%\Throne`, `%LOCALAPPDATA%\Programs\Throne`, or custom `throne.app_path` into `%ProgramFiles%\Throne`. Staging uses a strict runtime allowlist (executables, DLLs, `core\`, `rule-sets\`, and Qt plugin DLLs, without `config\`, `*.pdb`, or installers), pins ancestor and leaf directories with `FILE_LIST_DIRECTORY` and no `FILE_SHARE_DELETE`, verifies `GetFinalPathNameByHandleW` on every copied file, stages atomically via `Throne.staging-<pid>` and `MoveFileExW(..., 0)` under RAII `StagedRuntime`, prints SHA-256 digests for all staged executables and DLLs before promotion, and requires confirmation (`[y/N]` on an interactive TTY for the same account, or `--yes` for cross-account and non-interactive runs). Removed implicit staging from `mode headless` (#31).
+- Hardened Windows Session 0 desktop user detection. An explicit `sentinel.user` in `--config` takes priority and rejects invalid values; Tier 2 checks the `%SystemRoot%\explorer.exe` full image path and fails closed on unreadable processes or multiple signed-in desktop users; service SID checks use `IsWellKnownSid` instead of localized names; `ProfileList` lookups format binary SIDs in safe Rust; and `allow_user_data_access` pins ancestors and verifies final handle paths before applying `TRUSTEE_IS_SID` grants (#31).
+- Hardened `windows-wfp` AppID resolution. Added `Core.exe` and trusted `%ProgramFiles%\Throne Core\<hex8>\ThroneCore.exe` (`CoreElevation`), narrowed the user-profile GUI fallback to `Throne.exe`, `ThroneCore.exe`, `Core.exe`, and `core\ThroneCore.exe` (excluding `sing-box.exe` and `xray.exe`) with a one-time notice, made per-candidate lookup errors non-fatal with rate-limited warnings so bad or deny-SYSTEM files cannot block kill-switch re-arming, and wired `update_sentinel_user` on config reload (#31).
+- Upgraded `windows-sys` to `0.101` (#20), `toml` to `1.2` (#22), and `rand` to `0.10` and `base64` to `0.23` without `simd-unsafe` (#27).
+- Sped up Rust CI, switched Security CodeQL to diff-aware runs, muted noisy Semgrep `unsafe-usage` FFI notes, and bumped GitHub Actions dependencies (#24, #25, #26, #29).
+- Refreshed documentation, Windows WFP guides, and GitHub Pages metadata for `v0.4.1`, recording physical Windows 11 x64 verification with Throne 1.4.7 (#31, #32).
+
+### Fixed
+
+- Fixed Windows `run_install` rollback ordering so `config.toml` bytes are restored (or newly created config is removed), `InstallRollback` is created before stopping services or GUI, and `app_guard` and `config_guard` release before removing staged runtime directories or restoring `config.toml` (#31).
+- Retried `ETXTBSY` when spawning firewall coexistence hooks and serialized hook unit tests (#28).
+
 ## [0.4.0] - 2026-12-10
 
 Windows joins macOS and Linux. The fallback guard runs as a Windows service and keeps its WFP policy armed across Throne restarts.
