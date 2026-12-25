@@ -136,7 +136,7 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 | v0.2.0 | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Выпущена |
 | v0.3.0 | Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией | Выпущена |
 | v0.4.0 | Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop | Выпущена |
-| v0.4.1 | Усиленный перенос рантайма Windows, определение пользователя в Session 0, AppID в WFP, windows-sys 0.101 и проверка на физическом ПК с Windows 11 x64 | Текущая |
+| v0.4.1 | Копирование рантайма Windows по белому списку, определение пользователя в Session 0, обновления AppID в WFP и проверка на физическом ПК с Windows 11 x64 | Текущая |
 | v1.0.0 | Нативное окно на gpui и подписанные установщики | В планах |
 
 ## Чего проект намеренно не делает
