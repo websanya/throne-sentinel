@@ -494,8 +494,8 @@ fn format_sid_string(sid: &[u8]) -> Option<String> {
     } else {
         format!("S-{rev}-{authority}")
     };
-    for chunk in sid[8..].chunks_exact(4) {
-        let sub = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for &chunk in sid[8..].as_chunks::<4>().0 {
+        let sub = u32::from_le_bytes(chunk);
         use std::fmt::Write;
         let _ = write!(&mut out, "-{sub}");
     }
