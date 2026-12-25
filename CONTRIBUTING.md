@@ -1,6 +1,6 @@
 # Contributing to throne-sentinel
 
-Version `v0.4.0` supports all three platforms (3/3): macOS with PF, `launchd`, and Touch ID, Linux with `nftables`, `systemd`, and Polkit, and Windows with WFP, Windows Services, named pipes, and UAC. The native `gpui` desktop UI is planned for `v1.0.0`. See the [architecture guide](docs/ARCHITECTURE.md).
+Version `v0.4.1` supports all three platforms (3/3): macOS with PF, `launchd`, and Touch ID, Linux with `nftables`, `systemd`, and Polkit, and Windows with WFP, Windows Services, named pipes, and UAC. The native `gpui` desktop UI is planned for `v1.0.0`. See the [architecture guide](docs/ARCHITECTURE.md).
 
 ## Development setup
 

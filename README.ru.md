@@ -8,7 +8,7 @@
 
 Резервный файрвол с политикой fail-closed, контроллер в трее, локальный интерфейс Battle-Card, CLI и обновления для `Throne --headless`.
 
-Написан на Rust без Electron и зависимости от `thronectl`. Версия `v0.4.0` поддерживает macOS, Linux и Windows.
+Написан на Rust без Electron и зависимости от `thronectl`. Версия `v0.4.1` поддерживает macOS, Linux и Windows.
 
 ## Зачем нужен этот инструмент
 
@@ -58,7 +58,8 @@ flowchart LR
 | `v0.1.0` | macOS Public Beta (якоря `PF` и ref-токен `pfctl -E`, Touch ID и Admin-диалог, Homebrew Tap, защищенный Battle-Card UI) | Выпущена |
 | `v0.2.0` | macOS Production (`interface = "auto"` для WAN, проверка контракта совместимости при `update-throne`, слоевой конфиг с изоляцией root-демона, `default_group`, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap) | Выпущена |
 | `v0.3.0` | Linux (таблица `nftables` `inet throne_sentinel`, `systemd`, `polkit`, пакеты `.deb`, RPM-спецификация), обновленные действия в трее и Battle-Card | Выпущена |
-| `v0.4.0` | Windows (фильтры WFP, службы Windows, именованный канал, UAC, манифесты WinGet и Scoop) | Текущая |
+| `v0.4.0` | Windows (фильтры WFP, службы Windows, именованный канал, UAC, манифесты WinGet и Scoop) | Выпущена |
+| `v0.4.1` | Усиленный перенос рантайма Windows, определение пользователя в Session 0, AppID в WFP, `windows-sys` 0.101 и проверка на физическом ПК с Windows 11 x64 | Текущая |
 | `v1.0.0` | Нативный интерфейс на `gpui` и подписанные установщики | В планах |
 
 ## Чего инструмент намеренно не делает
@@ -80,7 +81,7 @@ brew install throne-sentinel
 
 ### Релизы GitHub (автономные бинарники)
 
-Скачайте `throne-sentinel-v0.4.0-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.4.0-macos-amd64.zip` (Intel) со страницы релизов. Сверьте контрольную сумму по `SHA256SUMS.txt`.
+Скачайте `throne-sentinel-v0.4.1-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.4.1-macos-amd64.zip` (Intel) со страницы релизов. Сверьте контрольную сумму по `SHA256SUMS.txt`.
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -107,7 +108,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.
 Скачайте пакет для Debian или Ubuntu под `amd64` или `arm64` со страницы релизов GitHub и сверьте контрольную сумму по `SHA256SUMS.txt`. Запустите Throne в режиме TUN. Перед запуском службы укажите в конфигурации `sentinel.user` и путь к Throne.
 
 ```bash
-sudo apt install ./throne-sentinel_0.4.0_amd64.deb
+sudo apt install ./throne-sentinel_0.4.1_amd64.deb
 sudoedit /etc/throne-sentinel/config.toml
 sudo systemctl enable --now throne-sentineld.service
 throne-sentinel verify
@@ -123,7 +124,7 @@ sudo ./throne-sentinel install
 
 ## Установка (Windows)
 
-Скачайте `throne-sentinel-v0.4.0-windows-amd64.zip` (x64) или `throne-sentinel-v0.4.0-windows-arm64.zip` (ARM64). Перед распаковкой сверьте SHA-256 архива по `SHA256SUMS.txt`. [Релиз v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0)
+Скачайте `throne-sentinel-v0.4.1-windows-amd64.zip` (x64) или `throne-sentinel-v0.4.1-windows-arm64.zip` (ARM64). Перед распаковкой сверьте SHA-256 архива по `SHA256SUMS.txt`. [Релиз v0.4.1](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1)
 
 Запустите Throne с включенным локальным API на `127.0.0.1:9095`. Откройте PowerShell от имени администратора в каталоге с распакованными файлами.
 
@@ -132,9 +133,9 @@ sudo ./throne-sentinel install
 .\throne-sentinel.exe verify
 ```
 
-Флаг `--with-headless` регистрирует и запускает службу `ThroneHeadless`. Если Throne установлен за пределами `C:\Program Files\Throne`, укажите путь к нему в копии конфигурации из архива и передайте `--config` перед `install`. См. [руководство для Windows](docs/windows-wfp.ru.md).
+Флаг `--with-headless` регистрирует и запускает службу `ThroneHeadless`. Если Throne стоит в `%APPDATA%\Throne`, `%LOCALAPPDATA%\Programs\Throne` или другом записываемом пользователем каталоге, `install --with-headless` умеет переносить рантайм по белому списку в `%ProgramFiles%\Throne` (с печатью SHA-256 и подтверждением или `--yes`). Если Throne установлен вне этих каталогов, укажите путь к нему в копии `config.toml.example` из архива и передайте `--config` перед `install`. См. [руководство для Windows](docs/windows-wfp.ru.md).
 
-Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Тесты Windows запускаются в CI на `windows-latest`. Результатов проверки на физических ПК с Windows пока нет.
+Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Проверено в CI на `windows-latest` и на физическом ПК с Windows 11 x64 и Throne 1.4.7.
 
 ## Быстрый старт (macOS)
 

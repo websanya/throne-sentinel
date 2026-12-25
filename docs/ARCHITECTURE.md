@@ -2,7 +2,7 @@
 
 `throne-sentinel` runs as a split-privilege control plane around `Throne --headless`. It keeps the network kill switch fail closed even if Throne crashes, restarts, or boots after the OS network stack, while keeping day-to-day UI and CLI operations unprivileged.
 
-Version `v0.4.0` supports all three platforms (3/3).
+Version `v0.4.1` supports all three platforms (3/3).
 
 | Platform | Firewall | Service manager | Privileged control |
 |---|---|---|---|
@@ -107,7 +107,7 @@ The command runs directly via `Command::new(path)` with no shell, a 3-second wal
 
 The Service Control Manager (SCM) starts `ThroneSentinel` after BFE. The optional `ThroneHeadless` service depends on `ThroneSentinel` and `Tcpip`. It runs `Throne.exe --headless` as LocalSystem inside a Job Object with `KILL_ON_JOB_CLOSE`.
 
-`WindowsWfpBackend` calls WFP through `windows-sys` 0.61. It uses persistent filters in a dedicated sublayer on `ALE_AUTH_CONNECT_V4/V6`, with default deny at weight 1. Separate boot-time filters guard traffic until BFE starts. The daemon reconnects to BFE and repairs missing or modified rules in a transaction. With `firewall.interface = "auto"`, IP Helper tracks the physical WAN interface.
+`WindowsWfpBackend` calls WFP through `windows-sys` 0.101. It uses persistent filters in a dedicated sublayer on `ALE_AUTH_CONNECT_V4/V6`, with default deny at weight 1. Separate boot-time filters guard traffic until BFE starts. The daemon reconnects to BFE and repairs missing or modified rules in a transaction. With `firewall.interface = "auto"`, IP Helper tracks the physical WAN interface.
 
 The control pipe `\\.\pipe\throne-sentineld` grants access to LocalSystem and built-in administrators through the protected DACL `D:P(A;;GA;;;SY)(A;;GA;;;BA)`. `PIPE_REJECT_REMOTE_CLIENTS` limits the pipe to local clients. Privileged tray actions invoke the CLI with `--gui-auth`. The CLI calls `ShellExecuteExW` with `runas` to prompt for UAC. It strips the verbatim disk prefix from the executable path and quotes arguments for `CommandLineToArgvW` parsing. The elevated CLI sends guard control requests over the pipe and manages services through SCM.
 

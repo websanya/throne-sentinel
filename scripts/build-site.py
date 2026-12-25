@@ -20,8 +20,8 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.4.0"
-RELEASE_DATE = "2026-12-10"
+RELEASE_VERSION = "0.4.1"
+RELEASE_DATE = "2026-12-25"
 DATE_PUBLISHED = "2026-12-09"
 
 HUB_ORIGIN = "https://websanya.github.io/"
@@ -219,8 +219,8 @@ COPY = {
             ("Windows setup guide", WINDOWS_GUIDE_URL),
         ),
         "windows_status": (
-            "The Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI "
-            "on windows-latest. Validation on physical Windows hardware is pending user testing."
+            "The Windows binaries are unsigned, so SmartScreen may prompt. Tested in CI "
+            "on windows-latest and on physical Windows 11 x64 hardware with Throne 1.4.7."
         ),
         "copy_label": "Copy",
         "sec_cli_title": "Day-to-day commands and escape hatches",
@@ -277,7 +277,8 @@ COPY = {
             ("v0.1.0", "macOS Public Beta: PF fallback anchors, pfctl -E token, Touch ID elevation, Homebrew tap, hardened Battle-Card UI", "Released"),
             ("v0.2.0", "macOS Production: auto WAN tracking, Throne upgrade contract check, layered config isolation, default_group, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap archives", "Released"),
             ("v0.3.0", "Linux with nftables, systemd, Polkit, .deb packages, and an RPM spec", "Released"),
-            (f"v{RELEASE_VERSION}", "Windows with WFP filters, Windows Services, named pipes, UAC, and WinGet and Scoop manifests", "Current"),
+            ("v0.4.0", "Windows with WFP filters, Windows Services, named pipes, UAC, and WinGet and Scoop manifests", "Released"),
+            (f"v{RELEASE_VERSION}", "Hardened Windows runtime staging, Session 0 user detection, WFP AppIDs, windows-sys 0.101, and physical Windows 11 x64 verification", "Current"),
             ("v1.0.0", "Native gpui desktop window and signed installers", "Planned"),
         ],
         "sec_nongoals_title": "Explicit non-goals",
@@ -451,7 +452,7 @@ COPY = {
         ),
         "windows_status": (
             "Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. "
-            "Тесты Windows запускаются в CI на windows-latest. Результатов проверки на физических ПК с Windows пока нет."
+            "Проверено в CI на windows-latest и на физическом ПК с Windows 11 x64 и Throne 1.4.7."
         ),
         "copy_label": "Копировать",
         "sec_cli_title": "Основные команды и быстрый возврат в прямой интернет",
@@ -508,7 +509,8 @@ COPY = {
             ("v0.1.0", "macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI", "Выпущена"),
             ("v0.2.0", "macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap", "Выпущена"),
             ("v0.3.0", "Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией", "Выпущена"),
-            (f"v{RELEASE_VERSION}", "Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop", "Текущая"),
+            ("v0.4.0", "Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop", "Выпущена"),
+            (f"v{RELEASE_VERSION}", "Усиленный перенос рантайма Windows, определение пользователя в Session 0, AppID в WFP, windows-sys 0.101 и проверка на физическом ПК с Windows 11 x64", "Текущая"),
             ("v1.0.0", "Нативное окно на gpui и подписанные установщики", "В планах"),
         ],
         "sec_nongoals_title": "Чего проект намеренно не делает",
@@ -1117,7 +1119,7 @@ def render_llms_txt() -> str:
 ### Facts
 - Version `v{RELEASE_VERSION}` (`{RELEASE_DATE}`, MIT license) supports all three platforms (3/3). macOS 13+ uses PF, launchd, and Touch ID or an admin prompt. Linux uses nftables, systemd, and Polkit. Windows 10/11 (x64, ARM64) uses WFP, Windows Services, named pipes, and UAC.
 - Source builds require Rust 1.90 or later (edition 2024). The three binaries are `throne-sentineld`, `throne-sentinel`, and `throne-sentinel-tray`.
-- Throne 1.4.6 was tested on Apple Silicon in GUI and headless modes. Linux uses Throne in TUN mode. Windows tests run in CI on `windows-latest`. Validation on physical Windows hardware is pending user testing. Windows binaries are unsigned and can trigger SmartScreen.
+- Throne 1.4.6 was tested on Apple Silicon in GUI and headless modes. Linux uses Throne in TUN mode. Tested in CI on `windows-latest` and on physical Windows 11 x64 hardware with Throne 1.4.7. Windows binaries are unsigned and can trigger SmartScreen.
 - The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS, `table inet throne_sentinel` with `policy drop` on Linux, and persistent and boot-time WFP filters on Windows. All three support automatic WAN tracking and configured coexistence rules.
 - The Battle-Card listens on `127.0.0.1:9097`. API requests require a session token and pass `Host` and `Origin` checks. The dashboard applies a strict CSP and a 64 KiB request body limit.
 - Profile switching is manual. Sentinel reads Throne status through the local API and leaves the profile database untouched. Privileged control requires root or administrator access.

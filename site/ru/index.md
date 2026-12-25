@@ -36,11 +36,11 @@ sudo throne-sentinel verify
 ### Debian / Ubuntu (.deb)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel_0.4.0_amd64.deb &&
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt &&
-deb_checksum=$(awk '$2 == "throne-sentinel_0.4.0_amd64.deb"' SHA256SUMS.txt) &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/throne-sentinel_0.4.1_amd64.deb &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/SHA256SUMS.txt &&
+deb_checksum=$(awk '$2 == "throne-sentinel_0.4.1_amd64.deb"' SHA256SUMS.txt) &&
 [ -n "$deb_checksum" ] && printf '%s\n' "$deb_checksum" | sha256sum -c - &&
-sudo apt install ./throne-sentinel_0.4.0_amd64.deb &&
+sudo apt install ./throne-sentinel_0.4.1_amd64.deb &&
 sudoedit /etc/throne-sentinel/config.toml &&
 sudo systemctl enable --now throne-sentineld.service &&
 throne-sentinel verify
@@ -52,9 +52,9 @@ throne-sentinel verify
 
 Скачайте ZIP для x64 (amd64) или ARM64 и перед распаковкой сверьте SHA-256 по SHA256SUMS.txt. Запустите Throne с включенным локальным API и откройте PowerShell от имени администратора в каталоге с распакованными файлами.
 
-[Релиз v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0) · [Руководство для Windows](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md)
+[Релиз v0.4.1](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1) · [Руководство для Windows](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md)
 
-Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Тесты Windows запускаются в CI на windows-latest. Результатов проверки на физических ПК с Windows пока нет.
+Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Проверено в CI на windows-latest и на физическом ПК с Windows 11 x64 и Throne 1.4.7.
 
 ```powershell
 .\throne-sentinel.exe install
@@ -64,8 +64,8 @@ throne-sentinel verify
 ### Архив (macOS)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/throne-sentinel-v0.4.0-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.0/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/throne-sentinel-v0.4.1-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
@@ -135,7 +135,8 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 | v0.1.0 | macOS Public Beta: резервные якоря PF, токен pfctl -E, подтверждение через Touch ID, Homebrew tap, защищенный Battle-Card UI | Выпущена |
 | v0.2.0 | macOS Production: автоопределение WAN (auto), проверка контракта при update-throne, слоевой конфиг с изоляцией root-демона, default_group, динамический порт inbound, резервные egress-эндпоинты, предсобранные архивы для Homebrew tap | Выпущена |
 | v0.3.0 | Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией | Выпущена |
-| v0.4.0 | Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop | Текущая |
+| v0.4.0 | Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop | Выпущена |
+| v0.4.1 | Усиленный перенос рантайма Windows, определение пользователя в Session 0, AppID в WFP, windows-sys 0.101 и проверка на физическом ПК с Windows 11 x64 | Текущая |
 | v1.0.0 | Нативное окно на gpui и подписанные установщики | В планах |
 
 ## Чего проект намеренно не делает

@@ -8,7 +8,7 @@
 
 Fail-closed OS firewall guard, tray controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
 
-Built in Rust with no Electron runtime and no `thronectl` dependency. Version `v0.4.0` supports macOS, Linux, and Windows.
+Built in Rust with no Electron runtime and no `thronectl` dependency. Version `v0.4.1` supports macOS, Linux, and Windows.
 
 ## Why this exists
 
@@ -58,7 +58,8 @@ The diagram shows macOS. For privilege boundaries across platforms, the wire pro
 | `v0.1.0` | macOS Public Beta (`PF` anchors + `pfctl -E` ref token, Touch ID / Admin elevation, Homebrew tap, hardened Battle-Card UI) | Released |
 | `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Released |
 | `v0.3.0` | Linux (`nftables` table `inet throne_sentinel`, `systemd`, `polkit`, `.deb` packages, RPM spec), updated tray and Battle-Card controls | Released |
-| `v0.4.0` | Windows (WFP filters, Windows Services, named pipe, UAC, WinGet and Scoop manifests) | Current |
+| `v0.4.0` | Windows (WFP filters, Windows Services, named pipe, UAC, WinGet and Scoop manifests) | Released |
+| `v0.4.1` | Hardened Windows runtime staging, Session 0 user detection, WFP AppIDs, `windows-sys` 0.101, and physical Windows 11 x64 verification | Current |
 | `v1.0.0` | Native `gpui` desktop UI and signed installers | Planned |
 
 ## Explicit non-goals
@@ -80,7 +81,7 @@ Homebrew installs `throne-sentinel`, `throne-sentineld`, and `throne-sentinel-tr
 
 ### GitHub Releases (standalone binaries)
 
-Download `throne-sentinel-v0.4.0-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.4.0-macos-amd64.zip` (Intel) from the Releases page. Verify it against `SHA256SUMS.txt`.
+Download `throne-sentinel-v0.4.1-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.4.1-macos-amd64.zip` (Intel) from the Releases page. Verify it against `SHA256SUMS.txt`.
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -107,7 +108,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.
 Download the Debian or Ubuntu package for `amd64` or `arm64` from GitHub Releases and check it against `SHA256SUMS.txt`. Use Throne in TUN mode. Set `sentinel.user` and the Throne path in the config before starting the service.
 
 ```bash
-sudo apt install ./throne-sentinel_0.4.0_amd64.deb
+sudo apt install ./throne-sentinel_0.4.1_amd64.deb
 sudoedit /etc/throne-sentinel/config.toml
 sudo systemctl enable --now throne-sentineld.service
 throne-sentinel verify
@@ -123,7 +124,7 @@ See the [Linux setup guide](docs/linux-nftables.md) for TUN mode, systemd servic
 
 ## Installation (Windows)
 
-Download `throne-sentinel-v0.4.0-windows-amd64.zip` (x64) or `throne-sentinel-v0.4.0-windows-arm64.zip` (ARM64). Compare the archive's SHA-256 with `SHA256SUMS.txt` before extracting it. [Release v0.4.0](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.0)
+Download `throne-sentinel-v0.4.1-windows-amd64.zip` (x64) or `throne-sentinel-v0.4.1-windows-arm64.zip` (ARM64). Compare the archive's SHA-256 with `SHA256SUMS.txt` before extracting it. [Release v0.4.1](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1)
 
 Start Throne with its local API enabled on `127.0.0.1:9095`. Open PowerShell as administrator in the extracted directory.
 
@@ -132,9 +133,9 @@ Start Throne with its local API enabled on `127.0.0.1:9095`. Open PowerShell as 
 .\throne-sentinel.exe verify
 ```
 
-Add `--with-headless` to `install` to register and start `ThroneHeadless`. If Throne is outside `C:\Program Files\Throne`, set its path in a copy of the bundled config and pass `--config` before `install`. See the [Windows setup guide](docs/windows-wfp.md).
+Add `--with-headless` to `install` to register and start `ThroneHeadless`. If Throne lives in `%APPDATA%\Throne`, `%LOCALAPPDATA%\Programs\Throne`, or another user-writable path, `install --with-headless` can stage an allowlisted admin-owned copy into `%ProgramFiles%\Throne` (printing SHA-256 digests and asking for confirmation or `--yes`). If Throne is outside those default locations, set its path in a copy of `config.toml.example` and pass `--config` before `install`. See the [Windows setup guide](docs/windows-wfp.md).
 
-Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI on `windows-latest`. Validation on physical Windows hardware is pending user testing.
+Windows binaries are unsigned, so SmartScreen may prompt. Tested in CI on `windows-latest` and on physical Windows 11 x64 hardware with Throne 1.4.7.
 
 ## Quick start (macOS)
 
