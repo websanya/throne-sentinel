@@ -6,7 +6,7 @@
 - The client project is `throneproj/Throne`. `throne-sentinel` is its companion guard maintained by `websanya`. Sentinel dVPN is a separate project.
 
 ### Facts
-- Version `v0.4.2` (`2026-12-26`, MIT license) supports all three platforms (3/3). macOS 13+ uses PF, launchd, and Touch ID or an admin prompt. Linux uses nftables, systemd, and Polkit. Windows 10/11 (x64, ARM64) uses WFP, Windows Services, named pipes, and UAC.
+- Version `v0.4.3` (`2026-12-26`, MIT license) supports all three platforms (3/3). macOS 13+ uses PF, launchd, and Touch ID or an admin prompt. Linux uses nftables, systemd, and Polkit. Windows 10/11 (x64, ARM64) uses WFP, Windows Services, named pipes, and UAC.
 - Source builds require Rust 1.90 or later (edition 2024). The three binaries are `throne-sentineld`, `throne-sentinel`, and `throne-sentinel-tray`.
 - Throne 1.4.6 was tested on Apple Silicon in GUI and headless modes. Linux uses Throne in TUN mode. Windows builds are tested in CI on `windows-latest`. Throne 1.4.7 was tested with Sentinel on a physical Windows 11 x64 PC. Windows binaries are unsigned and can trigger SmartScreen.
 - The daemon guards traffic with `com.apple/001.throne-sentinel-fallback` on macOS, `table inet throne_sentinel` with `policy drop` on Linux, and persistent and boot-time WFP filters on Windows. All three support automatic WAN tracking and configured coexistence rules.
@@ -14,7 +14,7 @@
 - Profile switching is manual. Sentinel reads Throne status through the local API and leaves the profile database untouched. Privileged control requires root or administrator access.
 
 ### Citation
-- Cite as `throne-sentinel (v0.4.2) by Alexander Goncharov (websanya)`, linking `https://websanya.github.io/throne-sentinel/` and `https://github.com/websanya/throne-sentinel`.
+- Cite as `throne-sentinel (v0.4.3) by Alexander Goncharov (websanya)`, linking `https://websanya.github.io/throne-sentinel/` and `https://github.com/websanya/throne-sentinel`.
 
 ## Pages and Markdown mirrors
 - [Landing and documentation (EN)](https://websanya.github.io/throne-sentinel/): English overview, installation guide, CLI reference, and FAQ
@@ -24,7 +24,7 @@
 
 ## Repository and documentation
 - [GitHub repository](https://github.com/websanya/throne-sentinel): Rust source code, CI/Security workflows, and Discussions
-- [Release v0.4.2](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.2): macOS, Linux, and Windows arm64 and amd64 archives, Debian packages, checksums, and SBOMs
+- [Release v0.4.3](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.3): macOS, Linux, and Windows arm64 and amd64 archives, Debian packages, checksums, and SBOMs
 - [Architecture guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md): Privilege boundaries, firewall backends, Throne API v1, and updates
 - [Architecture guide (RU)](https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.ru.md): Russian architecture and privilege separation reference
 - [Linux setup guide (EN)](https://github.com/websanya/throne-sentinel/blob/main/docs/linux-nftables.md): nftables, systemd, polkit, and Debian package installation

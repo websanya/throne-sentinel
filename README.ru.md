@@ -8,7 +8,7 @@
 
 Резервный файрвол с политикой fail-closed, контроллер в трее, локальный интерфейс Battle-Card, CLI и обновления для `Throne --headless`.
 
-Написан на Rust без Electron и зависимости от `thronectl`. Версия `v0.4.2` поддерживает macOS, Linux и Windows.
+Написан на Rust без Electron и зависимости от `thronectl`. Версия `v0.4.3` поддерживает macOS, Linux и Windows.
 
 ## Зачем нужен этот инструмент
 
@@ -60,7 +60,8 @@ flowchart LR
 | `v0.3.0` | Linux (таблица `nftables` `inet throne_sentinel`, `systemd`, `polkit`, пакеты `.deb`, RPM-спецификация), обновленные действия в трее и Battle-Card | Выпущена |
 | `v0.4.0` | Windows (фильтры WFP, службы Windows, именованный канал, UAC, манифесты WinGet и Scoop) | Выпущена |
 | `v0.4.1` | Копирование рантайма Windows по белому списку, определение пользователя в Session 0, обновления AppID в WFP и проверка на физическом ПК с Windows 11 x64 | Выпущена |
-| `v0.4.2` | Предварительная проверка пути в Windows-апдейтере, распознавание Core.exe (Throne 1.4.7), возврат результатов UAC, согласованный статус egress в CLI-апдейтере и трее, более надежный запуск десктопного приложения | Текущая |
+| `v0.4.2` | Предварительная проверка пути в Windows-апдейтере, распознавание Core.exe (Throne 1.4.7), возврат результатов UAC, согласованный статус egress в CLI-апдейтере и трее, более надежный запуск десктопного приложения | Выпущена |
+| `v0.4.3` | Исправлено пропадание символа `&` в меню трея на Windows, macOS и Linux | Текущая |
 | `v1.0.0` | Нативный интерфейс на `gpui` и подписанные установщики | В планах |
 
 ## Чего инструмент намеренно не делает
@@ -82,7 +83,7 @@ brew install throne-sentinel
 
 ### Релизы GitHub (автономные бинарники)
 
-Скачайте `throne-sentinel-v0.4.2-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.4.2-macos-amd64.zip` (Intel) со страницы релизов. Сверьте контрольную сумму по `SHA256SUMS.txt`.
+Скачайте `throne-sentinel-v0.4.3-macos-arm64.zip` (Apple Silicon) или `throne-sentinel-v0.4.3-macos-amd64.zip` (Intel) со страницы релизов. Сверьте контрольную сумму по `SHA256SUMS.txt`.
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -109,7 +110,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.
 Скачайте пакет для Debian или Ubuntu под `amd64` или `arm64` со страницы релизов GitHub и сверьте контрольную сумму по `SHA256SUMS.txt`. Запустите Throne в режиме TUN. Перед запуском службы укажите в конфигурации `sentinel.user` и путь к Throne.
 
 ```bash
-sudo apt install ./throne-sentinel_0.4.2_amd64.deb
+sudo apt install ./throne-sentinel_0.4.3_amd64.deb
 sudoedit /etc/throne-sentinel/config.toml
 sudo systemctl enable --now throne-sentineld.service
 throne-sentinel verify
@@ -140,7 +141,7 @@ throne-sentinel verify
 
 ### GitHub Releases (автономный ZIP)
 
-Скачайте `throne-sentinel-v0.4.2-windows-amd64.zip` (x64) или `throne-sentinel-v0.4.2-windows-arm64.zip` (ARM64). Перед распаковкой сверьте SHA-256 архива по `SHA256SUMS.txt`. [Релиз v0.4.2](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.2)
+Скачайте `throne-sentinel-v0.4.3-windows-amd64.zip` (x64) или `throne-sentinel-v0.4.3-windows-arm64.zip` (ARM64). Перед распаковкой сверьте SHA-256 архива по `SHA256SUMS.txt`. [Релиз v0.4.3](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.3)
 
 Откройте PowerShell от имени администратора в каталоге с распакованными файлами.
 

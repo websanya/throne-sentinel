@@ -4,6 +4,14 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-26
+
+Tray menus now show the & character correctly in labels and in profile and group names on Windows, macOS, and Linux.
+
+### Fixed
+
+- Escaped `&` in every muda tray menu label, covering static items such as Deep Test (Ping, IP & Speed), Pause Guard & VPN, and Resume Guard & VPN, and dynamic profile and group names, on Windows (Win32), macOS, and Linux (GTK) (#37).
+
 ## [0.4.2] - 2026-12-26
 
 Windows updater pre-checks, `Core.exe` AppID recognition, UAC result reporting, and desktop process launch hardening, verified on a physical Windows 11 x64 PC with Throne 1.4.6 and 1.4.7. Also includes dashboard and egress routing fixes for all platforms.

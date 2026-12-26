@@ -20,7 +20,7 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.4.2"
+RELEASE_VERSION = "0.4.3"
 RELEASE_DATE = "2026-12-26"
 DATE_PUBLISHED = "2026-12-09"
 
@@ -292,7 +292,8 @@ COPY = {
             ("v0.3.0", "Linux with nftables, systemd, Polkit, .deb packages, and an RPM spec", "Released"),
             ("v0.4.0", "Windows with WFP filters, Windows Services, named pipes, UAC, and WinGet and Scoop manifests", "Released"),
             ("v0.4.1", "Windows runtime staging, hardened Session 0 user detection, WFP AppID updates, and physical Windows 11 x64 verification", "Released"),
-            (f"v{RELEASE_VERSION}", "Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch", "Current"),
+            ("v0.4.2", "Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch", "Released"),
+            (f"v{RELEASE_VERSION}", "Fixed missing & characters in tray menus on Windows, macOS, and Linux", "Current"),
             ("v1.0.0", "Native gpui desktop window and signed installers", "Planned"),
         ],
         "sec_nongoals_title": "Explicit non-goals",
@@ -537,7 +538,8 @@ COPY = {
             ("v0.3.0", "Linux с nftables, systemd, Polkit, пакетами .deb и RPM-спецификацией", "Выпущена"),
             ("v0.4.0", "Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop", "Выпущена"),
             ("v0.4.1", "Копирование рантайма Windows по белому списку, определение пользователя в Session 0, обновления AppID в WFP и проверка на физическом ПК с Windows 11 x64", "Выпущена"),
-            (f"v{RELEASE_VERSION}", "Предварительная проверка пути в Windows-апдейтере, распознавание Core.exe (Throne 1.4.7), возврат результатов UAC, согласованный статус egress в CLI-апдейтере и трее, более надежный запуск десктопного приложения", "Текущая"),
+            ("v0.4.2", "Предварительная проверка пути в Windows-апдейтере, распознавание Core.exe (Throne 1.4.7), возврат результатов UAC, согласованный статус egress в CLI-апдейтере и трее, более надежный запуск десктопного приложения", "Выпущена"),
+            (f"v{RELEASE_VERSION}", "Исправлено пропадание символа & в меню трея на Windows, macOS и Linux", "Текущая"),
             ("v1.0.0", "Нативное окно на gpui и подписанные установщики", "В планах"),
         ],
         "sec_nongoals_title": "Чего проект намеренно не делает",
