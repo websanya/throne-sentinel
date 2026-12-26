@@ -1,5 +1,5 @@
 Name:           throne-sentinel
-Version:        0.4.1
+Version:        0.4.2
 Release:        1%{?dist}
 Summary:        Fail-closed fallback firewall guard and controller for Throne
 License:        MIT

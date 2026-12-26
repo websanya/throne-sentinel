@@ -8,7 +8,7 @@
 
 Fail-closed OS firewall guard, tray controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
 
-Built in Rust with no Electron runtime and no `thronectl` dependency. Version `v0.4.1` supports macOS, Linux, and Windows.
+Built in Rust with no Electron runtime and no `thronectl` dependency. Version `v0.4.2` supports macOS, Linux, and Windows.
 
 ## Why this exists
 
@@ -59,7 +59,8 @@ The diagram shows macOS. For privilege boundaries across platforms, the wire pro
 | `v0.2.0` | macOS Production (`interface = "auto"` WAN tracking, `update-throne` compatibility contract check, layered config isolation, configurable `default_group`, dynamic inbound port, egress fallbacks, prebuilt Homebrew tap packages) | Released |
 | `v0.3.0` | Linux (`nftables` table `inet throne_sentinel`, `systemd`, `polkit`, `.deb` packages, RPM spec), updated tray and Battle-Card controls | Released |
 | `v0.4.0` | Windows (WFP filters, Windows Services, named pipe, UAC, WinGet and Scoop manifests) | Released |
-| `v0.4.1` | Windows runtime staging, hardened Session 0 user detection, WFP AppID updates, and physical Windows 11 x64 verification | Current |
+| `v0.4.1` | Windows runtime staging, hardened Session 0 user detection, WFP AppID updates, and physical Windows 11 x64 verification | Released |
+| `v0.4.2` | Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch | Current |
 | `v1.0.0` | Native `gpui` desktop UI and signed installers | Planned |
 
 ## Explicit non-goals
@@ -81,7 +82,7 @@ Homebrew installs `throne-sentinel`, `throne-sentineld`, and `throne-sentinel-tr
 
 ### GitHub Releases (standalone binaries)
 
-Download `throne-sentinel-v0.4.1-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.4.1-macos-amd64.zip` (Intel) from the Releases page. Verify it against `SHA256SUMS.txt`.
+Download `throne-sentinel-v0.4.2-macos-arm64.zip` (Apple Silicon) or `throne-sentinel-v0.4.2-macos-amd64.zip` (Intel) from the Releases page. Verify it against `SHA256SUMS.txt`.
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -108,7 +109,7 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/local.throne-sentinel.
 Download the Debian or Ubuntu package for `amd64` or `arm64` from GitHub Releases and check it against `SHA256SUMS.txt`. Use Throne in TUN mode. Set `sentinel.user` and the Throne path in the config before starting the service.
 
 ```bash
-sudo apt install ./throne-sentinel_0.4.1_amd64.deb
+sudo apt install ./throne-sentinel_0.4.2_amd64.deb
 sudoedit /etc/throne-sentinel/config.toml
 sudo systemctl enable --now throne-sentineld.service
 throne-sentinel verify
@@ -139,7 +140,7 @@ Run `throne-sentinel install` and `throne-sentinel verify` in an Administrator P
 
 ### GitHub Releases (standalone ZIP)
 
-Download `throne-sentinel-v0.4.1-windows-amd64.zip` (x64) or `throne-sentinel-v0.4.1-windows-arm64.zip` (ARM64). Compare the archive's SHA-256 with `SHA256SUMS.txt` before extracting it. [Release v0.4.1](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1)
+Download `throne-sentinel-v0.4.2-windows-amd64.zip` (x64) or `throne-sentinel-v0.4.2-windows-arm64.zip` (ARM64). Compare the archive's SHA-256 with `SHA256SUMS.txt` before extracting it. [Release v0.4.2](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.2)
 
 Open PowerShell as administrator in the extracted directory.
 
