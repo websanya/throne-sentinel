@@ -29,7 +29,70 @@ pub fn is_root() -> bool {
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{send_control_request, send_control_request_until};
+pub(crate) use windows::{
+    send_control_request, send_control_request_until, sweep_stale_uac_results, write_uac_result,
+};
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+static UAC_NOTICES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn record_uac_notice(msg: impl Into<String>) {
+    let text = msg.into();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Ok(mut notices) = UAC_NOTICES.lock() {
+        notices.push(trimmed.to_string());
+    }
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn take_uac_notices() -> String {
+    match UAC_NOTICES.lock() {
+        Ok(mut notices) => std::mem::take(&mut *notices).join("\n"),
+        Err(_) => String::new(),
+    }
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn is_valid_uac_result_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn format_uac_result(ok: bool, message: &str) -> String {
+    let trimmed = truncate_utf8_bytes(message.trim(), 8192);
+    serde_json::json!({
+        "ok": ok,
+        "message": trimmed,
+    })
+    .to_string()
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_uac_result(raw: &[u8]) -> Option<(bool, String)> {
+    if raw.is_empty() || raw.len() > 16 * 1024 {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(raw).ok()?;
+    let ok = value.get("ok")?.as_bool()?;
+    let message = value.get("message")?.as_str()?.trim().to_string();
+    Some((ok, message))
+}
 
 #[cfg(windows)]
 pub fn is_root() -> bool {
@@ -318,5 +381,64 @@ mod tests {
             actual,
             CASES.iter().map(|(arg, _)| *arg).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn validates_uac_result_id() {
+        let empty = String::new();
+        let valid = format!("{}{}", "0123456789abcdef", "0123456789ABCDEF");
+        let short = "a".repeat(16);
+        let bad_char = format!("{}g", "0".repeat(31));
+        let traversal = format!("../{}", "0".repeat(29));
+        assert!(super::is_valid_uac_result_id(&valid));
+        assert!(!super::is_valid_uac_result_id(&empty));
+        assert!(!super::is_valid_uac_result_id(&short));
+        assert!(!super::is_valid_uac_result_id(&bad_char));
+        assert!(!super::is_valid_uac_result_id(&traversal));
+    }
+
+    #[test]
+    fn truncates_uac_message_on_utf8_boundary() {
+        let s = "привет мир";
+        assert_eq!(super::truncate_utf8_bytes(s, 0), "");
+        assert_eq!(super::truncate_utf8_bytes(s, 1), "");
+        assert_eq!(super::truncate_utf8_bytes(s, 2), "п");
+        assert_eq!(super::truncate_utf8_bytes(s, 3), "п");
+        assert_eq!(super::truncate_utf8_bytes(s, 100), s);
+    }
+
+    #[test]
+    fn round_trips_and_rejects_invalid_uac_results() {
+        let ok_json = super::format_uac_result(true, "  updated  ");
+        assert_eq!(
+            super::parse_uac_result(ok_json.as_bytes()),
+            Some((true, "updated".to_string()))
+        );
+        let err_json = super::format_uac_result(false, &"я".repeat(5000));
+        let (ok, msg) = super::parse_uac_result(err_json.as_bytes()).unwrap();
+        assert!(!ok);
+        assert!(msg.len() <= 8192);
+        assert!(super::parse_uac_result(b"").is_none());
+        assert!(super::parse_uac_result(b"not-json").is_none());
+        assert!(super::parse_uac_result(br#"{"ok":true}"#).is_none());
+        let oversized = vec![b' '; 16 * 1024 + 1];
+        assert!(super::parse_uac_result(&oversized).is_none());
+    }
+
+    #[test]
+    fn collects_and_round_trips_uac_success_notices() {
+        let _ = super::take_uac_notices();
+        super::record_uac_notice("  Switched to Throne desktop GUI  ");
+        super::record_uac_notice("local API is off in GUI settings");
+        let drained = super::take_uac_notices();
+        let json = super::format_uac_result(true, &drained);
+        assert_eq!(
+            super::parse_uac_result(json.as_bytes()),
+            Some((
+                true,
+                "Switched to Throne desktop GUI\nlocal API is off in GUI settings".to_string()
+            ))
+        );
+        assert_eq!(super::take_uac_notices(), "");
     }
 }

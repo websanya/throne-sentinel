@@ -3,7 +3,10 @@ use sentinel_api::{
     EgressResult, ThroneClient, ThroneProfile, ThroneRoute, ThroneStatus, UpdateCheckResult,
     check_github_update, effective_proxy_addr, probe_egress_with_endpoints,
 };
-use sentinel_core::{APP_VERSION, DaemonStatus, SentinelConfig, ipc::unix_now};
+use sentinel_core::{
+    APP_VERSION, DaemonStatus, SentinelConfig,
+    ipc::{EgressRouting, classify_egress_routing, unix_now},
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::Command;
@@ -316,6 +319,50 @@ pub fn compute_health_and_title(snap: &AppSnapshot) -> (HealthState, String) {
     (HealthState::Green, format!(" {tag}"))
 }
 
+fn windows_daemon_confirmed_stopped() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::ptr::null;
+        use windows_sys::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, GetLastError};
+        use windows_sys::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+            SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS,
+            SERVICE_STATUS_PROCESS, SERVICE_STOPPED,
+        };
+        // SAFETY: Null machine and database select local SCM; all acquired handles are closed.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+        unsafe {
+            let manager = OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT);
+            if manager.is_null() {
+                return false;
+            }
+            let name: Vec<u16> = "ThroneSentinel\0".encode_utf16().collect();
+            let service = OpenServiceW(manager, name.as_ptr(), SERVICE_QUERY_STATUS);
+            let stopped = if service.is_null() {
+                GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST
+            } else {
+                let mut status = SERVICE_STATUS_PROCESS::default();
+                let mut needed = 0u32;
+                let ok = QueryServiceStatusEx(
+                    service,
+                    SC_STATUS_PROCESS_INFO,
+                    (&mut status as *mut SERVICE_STATUS_PROCESS).cast(),
+                    std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                    &mut needed,
+                ) != 0;
+                CloseServiceHandle(service);
+                ok && status.dwCurrentState == SERVICE_STOPPED
+            };
+            CloseServiceHandle(manager);
+            stopped
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
 pub fn refresh_state(
     cfg: &SentinelConfig,
     shared: &SharedSnapshot,
@@ -334,11 +381,30 @@ pub fn refresh_state(
         Err(e) => (Err(e), Vec::new(), Vec::new()),
     };
 
+    let throne_connected = throne_res
+        .as_ref()
+        .is_ok_and(|s| s.core && s.state == "running");
+    let throne_known_disconnected = throne_res
+        .as_ref()
+        .is_ok_and(|s| !s.core || s.state != "running");
+    let throne_ks_armed = throne_res.as_ref().is_ok_and(|s| s.kill_switch == "armed");
+    let daemon_confirmed_stopped = windows_daemon_confirmed_stopped();
+    let routing = classify_egress_routing(
+        daemon.as_ref(),
+        daemon_confirmed_stopped,
+        throne_connected,
+        throne_known_disconnected,
+        throne_ks_armed,
+    );
     let eff_proxy = effective_proxy_addr(cfg, throne_res.as_ref().ok());
 
     let egress_opt = if check_egress_now {
+        let proxy = match routing {
+            EgressRouting::ViaProxy | EgressRouting::BlockedOrUnknown => Some(eff_proxy.as_str()),
+            EgressRouting::DirectAllowed => None,
+        };
         Some(probe_egress_with_endpoints(
-            Some(&eff_proxy),
+            proxy,
             &cfg.throne.egress_endpoints,
         ))
     } else {
@@ -346,14 +412,21 @@ pub fn refresh_state(
     };
 
     let (throne_upd, sentinel_upd) = if check_updates_now {
-        let proxy = Some(eff_proxy.as_str());
-        let cur_v = throne_res
-            .as_ref()
-            .map(|s| s.version.clone())
-            .unwrap_or_else(|_| "0.0.0".to_string());
-        let tu = check_github_update(&cfg.throne.github_repo, &cur_v, proxy).ok();
-        let su = check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy).ok();
-        (tu, su)
+        match routing {
+            EgressRouting::BlockedOrUnknown => (None, None),
+            EgressRouting::ViaProxy | EgressRouting::DirectAllowed => {
+                let proxy =
+                    matches!(routing, EgressRouting::ViaProxy).then_some(eff_proxy.as_str());
+                let cur_v = throne_res
+                    .as_ref()
+                    .map(|s| s.version.clone())
+                    .unwrap_or_else(|_| "0.0.0".to_string());
+                let tu = check_github_update(&cfg.throne.github_repo, &cur_v, proxy).ok();
+                let su =
+                    check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy).ok();
+                (tu, su)
+            }
+        }
     } else {
         (None, None)
     };
@@ -479,7 +552,47 @@ pub fn notify_os(title: &str, body: &str) {
             eprintln!("[notify] {title}: {body}");
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = r#"
+try {
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+    $t = [System.Security.SecurityElement]::Escape($env:SENTINEL_TOAST_TITLE)
+    $b = [System.Security.SecurityElement]::Escape($env:SENTINEL_TOAST_BODY)
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
+    $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+    $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
+} catch {}
+"#;
+        let ps_path = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+            .unwrap_or_else(|| {
+                PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+            });
+        let _ = Command::new(&ps_path)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                script,
+            ])
+            .env("SENTINEL_TOAST_TITLE", title)
+            .env("SENTINEL_TOAST_BODY", body)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         eprintln!("[notify] {title}: {body}");
     }
@@ -597,4 +710,72 @@ pub fn build_diagnostics_text(cfg: &SentinelConfig, snap: &AppSnapshot) -> Strin
         }
     }
     out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn daemon_with(
+        paused_direct: bool,
+        bypass_until: Option<i64>,
+        fallback_active: bool,
+        native_guard: Option<bool>,
+    ) -> DaemonStatus {
+        DaemonStatus {
+            at: 0,
+            version: "0.4.2".into(),
+            backend: "wfp".into(),
+            active_interface: None,
+            fallback_active,
+            native_guard,
+            bypass_until,
+            bypass_reason: None,
+            paused_direct,
+            coexistence_active: false,
+            coexistence_rules: 0,
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn egress_routing_respects_direct_bypass_and_kill_switch() {
+        let now = unix_now();
+        let fresh_direct = DaemonStatus {
+            at: now,
+            ..daemon_with(true, None, true, Some(true))
+        };
+        let fresh_bypass = DaemonStatus {
+            at: now,
+            ..daemon_with(false, Some(now + 300), true, Some(true))
+        };
+        let expired_bypass = DaemonStatus {
+            at: now,
+            ..daemon_with(false, Some(now - 10), true, Some(true))
+        };
+        assert_eq!(
+            classify_egress_routing(None, false, true, false, false),
+            EgressRouting::ViaProxy
+        );
+        assert_eq!(
+            classify_egress_routing(Some(&fresh_direct), false, false, false, false),
+            EgressRouting::DirectAllowed
+        );
+        assert_eq!(
+            classify_egress_routing(Some(&fresh_bypass), false, false, false, false),
+            EgressRouting::DirectAllowed
+        );
+        assert_eq!(
+            classify_egress_routing(Some(&expired_bypass), false, false, false, false),
+            EgressRouting::BlockedOrUnknown
+        );
+        assert_eq!(
+            classify_egress_routing(None, true, false, true, true),
+            EgressRouting::BlockedOrUnknown
+        );
+        assert_eq!(
+            classify_egress_routing(None, false, false, false, false),
+            EgressRouting::BlockedOrUnknown
+        );
+    }
 }

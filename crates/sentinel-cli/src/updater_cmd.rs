@@ -13,6 +13,7 @@ use sentinel_api::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use sentinel_core::ControlRequest;
+use sentinel_core::ipc::{EgressRouting, classify_egress_routing};
 use sentinel_core::{APP_VERSION, SentinelConfig, config::is_safe_username};
 use serde::Serialize;
 use std::io::{self, Write};
@@ -216,9 +217,40 @@ pub fn detect_installed_throne_version(cfg: &SentinelConfig) -> String {
     "unknown".to_string()
 }
 
-fn resolve_live_proxy_addr(cfg: &SentinelConfig) -> String {
-    let st = ThroneClient::from_config(cfg).and_then(|c| c.status()).ok();
-    effective_proxy_addr(cfg, st.as_ref())
+pub(crate) fn resolve_updater_proxy(cfg: &SentinelConfig) -> Result<Option<String>> {
+    let daemon = sentinel_core::DaemonStatus::load(&cfg.sentinel.status_file);
+    let status = ThroneClient::from_config(cfg).and_then(|c| c.status()).ok();
+    let throne_connected = status
+        .as_ref()
+        .is_some_and(|s| s.core && s.state == "running");
+    let throne_known_disconnected = status
+        .as_ref()
+        .is_some_and(|s| !s.core || s.state != "running");
+    let throne_ks_armed = status.as_ref().is_some_and(|s| s.kill_switch == "armed");
+
+    #[cfg(windows)]
+    let daemon_confirmed_stopped = matches!(
+        crate::install_windows::service_running("ThroneSentinel"),
+        Ok(Some(false)) | Ok(None)
+    );
+    // Fail-closed on Unix: service state is unconfirmed here, so unknown never goes direct.
+    #[cfg(not(windows))]
+    let daemon_confirmed_stopped = false;
+
+    let proxy_addr = effective_proxy_addr(cfg, status.as_ref());
+    match classify_egress_routing(
+        daemon.as_ref(),
+        daemon_confirmed_stopped,
+        throne_connected,
+        throne_known_disconnected,
+        throne_ks_armed,
+    ) {
+        EgressRouting::ViaProxy => Ok(Some(proxy_addr)),
+        EgressRouting::DirectAllowed => Ok(None),
+        EgressRouting::BlockedOrUnknown => bail!(
+            "Throne is disconnected while the fail-closed guard is armed or its state is unknown. Reconnect VPN, switch to Bypass/Direct mode, or stop background services before checking or installing updates."
+        ),
+    }
 }
 
 /// Evaluates the post-upgrade Throne compatibility contract before accepting an upgrade.
@@ -299,12 +331,20 @@ fn check_native_guard_anchor() -> Option<bool> {
 }
 
 pub fn run_check_updates(cfg: &SentinelConfig, json_out: bool) -> Result<()> {
-    let live_proxy = resolve_live_proxy_addr(cfg);
-    let proxy = Some(live_proxy.as_str());
     let throne_cur = detect_installed_throne_version(cfg);
-
-    let throne_res = check_github_update(&cfg.throne.github_repo, &throne_cur, proxy);
-    let sentinel_res = check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy);
+    let (throne_res, sentinel_res) = match resolve_updater_proxy(cfg) {
+        Ok(proxy_owned) => {
+            let proxy = proxy_owned.as_deref();
+            (
+                check_github_update(&cfg.throne.github_repo, &throne_cur, proxy),
+                check_github_update(&cfg.sentinel.self_github_repo, APP_VERSION, proxy),
+            )
+        }
+        Err(err) => {
+            let msg = format!("{err:#}");
+            (Err(anyhow::anyhow!("{msg}")), Err(anyhow::anyhow!("{msg}")))
+        }
+    };
 
     if json_out {
         let report = CombinedUpdateReport {
@@ -442,8 +482,11 @@ pub fn run_update_throne(
     }
     let _ = (gui_auth, config_path);
 
-    let live_proxy = resolve_live_proxy_addr(cfg);
-    let proxy = Some(live_proxy.as_str());
+    #[cfg(target_os = "windows")]
+    windows::preflight_throne_target(cfg)?;
+
+    let proxy_owned = resolve_updater_proxy(cfg)?;
+    let proxy = proxy_owned.as_deref();
     let cur = detect_installed_throne_version(cfg);
     println!("Checking {} (current: {cur})...", cfg.throne.github_repo);
 
@@ -488,7 +531,11 @@ pub fn run_update_throne(
     let stage_dir = tmp_dir.path().join("stage");
     std::fs::create_dir_all(&stage_dir)?;
 
-    println!("Downloading {} via {}...", asset.name, live_proxy);
+    if let Some(p) = proxy {
+        println!("Downloading {} via {p}...", asset.name);
+    } else {
+        println!("Downloading {} directly...", asset.name);
+    }
     let sha = download_verified_asset(&asset, &zip_path, proxy)?;
     println!("Verified SHA-256: {sha}");
 
@@ -1133,8 +1180,8 @@ pub fn run_self_update(
     }
     let _ = (gui_auth, config_path);
 
-    let live_proxy = resolve_live_proxy_addr(cfg);
-    let proxy = Some(live_proxy.as_str());
+    let proxy_owned = resolve_updater_proxy(cfg)?;
+    let proxy = proxy_owned.as_deref();
     println!(
         "Checking {} (current: v{APP_VERSION})...",
         cfg.sentinel.self_github_repo
@@ -1506,5 +1553,54 @@ mod tests {
         idle.state = "disconnected".into();
         idle.core = false;
         assert!(evaluate_upgrade_contract(&idle, true, false, None, None).is_ok());
+    }
+
+    #[test]
+    fn classifies_updater_proxy_routing() {
+        use sentinel_core::DaemonStatus;
+        use sentinel_core::ipc::unix_now;
+
+        let now = unix_now();
+        let daemon = |at: i64, paused: bool, bypass: Option<i64>| DaemonStatus {
+            at,
+            version: "0.4.2".into(),
+            backend: "wfp".into(),
+            active_interface: None,
+            fallback_active: true,
+            native_guard: Some(true),
+            bypass_until: bypass,
+            bypass_reason: None,
+            paused_direct: paused,
+            coexistence_active: false,
+            coexistence_rules: 0,
+            last_error: None,
+        };
+        let fresh_direct = daemon(now, true, None);
+        let fresh_bypass = daemon(now, false, Some(now + 300));
+        let stale_guard = daemon(now - 3600, false, None);
+        assert_eq!(
+            classify_egress_routing(None, false, true, false, false),
+            EgressRouting::ViaProxy
+        );
+        assert_eq!(
+            classify_egress_routing(None, true, false, true, true),
+            EgressRouting::BlockedOrUnknown
+        );
+        assert_eq!(
+            classify_egress_routing(Some(&fresh_direct), false, false, false, false),
+            EgressRouting::DirectAllowed
+        );
+        assert_eq!(
+            classify_egress_routing(Some(&fresh_bypass), false, false, false, false),
+            EgressRouting::DirectAllowed
+        );
+        assert_eq!(
+            classify_egress_routing(Some(&stale_guard), true, false, true, false),
+            EgressRouting::DirectAllowed
+        );
+        assert_eq!(
+            classify_egress_routing(None, false, false, false, false),
+            EgressRouting::BlockedOrUnknown
+        );
     }
 }

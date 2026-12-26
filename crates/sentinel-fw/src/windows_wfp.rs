@@ -126,6 +126,7 @@ pub fn resolve_throne_exe_candidates(app_path: &str) -> Vec<PathBuf> {
         "sing-box.exe",
         "xray.exe",
         "core/ThroneCore.exe",
+        "core/Core.exe",
     ] {
         let candidate = dir.join(name);
         if !candidates.contains(&candidate) {
@@ -165,6 +166,7 @@ pub fn resolve_user_profile_throne_exe_candidates(app_dir: &Path) -> Vec<PathBuf
         "ThroneCore.exe",
         "Core.exe",
         "core/ThroneCore.exe",
+        "core/Core.exe",
     ]
     .iter()
     .map(|name| app_dir.join(name))
@@ -226,9 +228,11 @@ pub fn resolve_core_elevation_candidates(program_files: &Path) -> Vec<PathBuf> {
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             continue;
         }
-        let exe = dir.join("ThroneCore.exe");
-        if exe.is_file() {
-            found.push((name, exe));
+        for exe_name in ["ThroneCore.exe", "Core.exe"] {
+            let exe = dir.join(exe_name);
+            if exe.is_file() {
+                found.push((name.clone(), exe));
+            }
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -581,6 +585,10 @@ mod tests {
                 .iter()
                 .any(|candidate| candidate.file_name().is_some_and(|name| name == "Core.exe"))
         );
+        assert!(candidates.iter().any(|candidate| {
+            candidate.parent().is_some_and(|p| p.ends_with("core"))
+                && candidate.file_name().is_some_and(|name| name == "Core.exe")
+        }));
     }
 
     #[test]
@@ -622,6 +630,7 @@ mod tests {
                 dir.join("ThroneCore.exe"),
                 dir.join("Core.exe"),
                 dir.join("core/ThroneCore.exe"),
+                dir.join("core/Core.exe"),
             ]
         );
         for candidate in &candidates {
@@ -656,9 +665,12 @@ mod tests {
             std::fs::create_dir_all(&sub).unwrap();
             std::fs::write(sub.join("ThroneCore.exe"), b"stub").unwrap();
         }
+        let hex = base.join("0debed2f");
+        std::fs::write(hex.join("Core.exe"), b"stub").unwrap();
         let candidates = resolve_core_elevation_candidates(dir.path());
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0], base.join("0debed2f").join("ThroneCore.exe"));
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0], hex.join("ThroneCore.exe"));
+        assert_eq!(candidates[1], hex.join("Core.exe"));
     }
 
     #[test]

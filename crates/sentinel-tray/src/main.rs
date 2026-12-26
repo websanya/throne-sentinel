@@ -819,35 +819,77 @@ fn main() -> Result<()> {
                         let shared_w = Arc::clone(&shared);
                         let proxy_w = proxy.clone();
                         thread::spawn(move || {
+                            let set_msg = |msg: String| {
+                                lock_snapshot(&shared_w).last_action_msg = Some(msg);
+                            };
                             match other {
                                 ActionKind::ConnectProfile(pid) => {
-                                    let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.connect_profile(pid, false));
+                                    match ThroneClient::from_config(&cfg_w)
+                                        .and_then(|c| c.connect_profile(pid, false))
+                                    {
+                                        Ok(_) => set_msg(format!("Connected profile #{pid}")),
+                                        Err(e) => set_msg(format!("Connect failed: {e}")),
+                                    }
                                     refresh_state(&cfg_w, &shared_w, true, false);
                                 }
                                 ActionKind::Reconnect => {
-                                    let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.connect_last(true));
+                                    match ThroneClient::from_config(&cfg_w)
+                                        .and_then(|c| c.connect_last(true))
+                                    {
+                                        Ok(_) => set_msg("Reconnected last profile".to_string()),
+                                        Err(e) => set_msg(format!("Reconnect failed: {e}")),
+                                    }
                                     refresh_state(&cfg_w, &shared_w, true, false);
                                 }
                                 ActionKind::Best => {
                                     let grp = cfg_w.throne.default_group;
-                                    let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.connect_best(Some(grp), 60));
+                                    match ThroneClient::from_config(&cfg_w)
+                                        .and_then(|c| c.connect_best(Some(grp), 60))
+                                    {
+                                        Ok(_) => set_msg("Connected best profile".to_string()),
+                                        Err(e) => set_msg(format!("Connect best failed: {e}")),
+                                    }
                                     refresh_state(&cfg_w, &shared_w, true, false);
                                 }
                                 ActionKind::Disconnect => {
-                                    let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.disconnect());
+                                    match ThroneClient::from_config(&cfg_w)
+                                        .and_then(|c| c.disconnect())
+                                    {
+                                        Ok(_) => set_msg("Disconnected VPN".to_string()),
+                                        Err(e) => set_msg(format!("Disconnect failed: {e}")),
+                                    }
                                     refresh_state(&cfg_w, &shared_w, false, false);
                                 }
                                 ActionKind::CheckEgress => {
                                     refresh_state(&cfg_w, &shared_w, true, false);
+                                    let msg = lock_snapshot(&shared_w)
+                                        .egress
+                                        .as_ref()
+                                        .map(|e| {
+                                            if e.ok {
+                                                format!(
+                                                    "Public IP: {} ({})",
+                                                    e.ip.as_deref().unwrap_or("-"),
+                                                    e.loc.as_deref().unwrap_or("-")
+                                                )
+                                            } else {
+                                                format!(
+                                                    "IP check failed: {}",
+                                                    e.error.as_deref().unwrap_or("unreachable")
+                                                )
+                                            }
+                                        })
+                                        .unwrap_or_else(|| "IP check completed".to_string());
+                                    set_msg(msg);
                                 }
                                 ActionKind::TestLatencies => {
                                     let grp = cfg_w.throne.default_group;
-                                    let _ = ThroneClient::from_config(&cfg_w)
-                                        .and_then(|c| c.test_latency(grp));
+                                    match ThroneClient::from_config(&cfg_w)
+                                        .and_then(|c| c.test_latency(grp))
+                                    {
+                                        Ok(_) => set_msg("Latency test completed".to_string()),
+                                        Err(e) => set_msg(format!("Latency test failed: {e}")),
+                                    }
                                     refresh_state(&cfg_w, &shared_w, false, false);
                                 }
                                 ActionKind::DeepTest => {
@@ -856,7 +898,7 @@ fn main() -> Result<()> {
                                         "Throne Sentinel",
                                         "Running non-disruptive Anti-TSPU Deep Test (latency + IP + speed)...",
                                     );
-                                    if let Ok(c) = ThroneClient::from_config(&cfg_w) {
+                                    let ok = if let Ok(c) = ThroneClient::from_config(&cfg_w) {
                                         let _ = c.test_kind("latency", Some(grp), None, 60);
                                         let _ = c.test_kind("ip", Some(grp), None, 90);
                                         let reachable: Vec<i64> = c
@@ -869,8 +911,16 @@ fn main() -> Result<()> {
                                         if !reachable.is_empty() {
                                             let _ = c.test_kind("speed", None, Some(&reachable), 240);
                                         }
-                                    }
+                                        true
+                                    } else {
+                                        false
+                                    };
                                     refresh_state(&cfg_w, &shared_w, false, false);
+                                    set_msg(if ok {
+                                        "Deep Test complete".to_string()
+                                    } else {
+                                        "Deep Test failed: Throne unreachable".to_string()
+                                    });
                                     notify_os(
                                         "Deep Test Complete",
                                         "Open Battle-Card Dashboard to inspect speeds and Fake-Green warnings.",
@@ -880,8 +930,13 @@ fn main() -> Result<()> {
                                     let snap = lock_snapshot(&shared_w).clone();
                                     let text = build_diagnostics_text(&cfg_w, &snap);
                                     if copy_to_clipboard(&text).is_ok() {
+                                        set_msg("Diagnostics copied to clipboard".to_string());
                                         notify_os("Throne Sentinel", "Diagnostics copied to clipboard");
                                     } else {
+                                        set_msg(
+                                            "Clipboard unavailable (use `throne-sentinel diag`)"
+                                                .to_string(),
+                                        );
                                         notify_os(
                                             "Throne Sentinel",
                                             "Clipboard unavailable (use `throne-sentinel diag`)",
@@ -892,15 +947,26 @@ fn main() -> Result<()> {
                                     refresh_state(&cfg_w, &shared_w, false, true);
                                     let snap = lock_snapshot(&shared_w).clone();
                                     if let Some(u) = &snap.throne_update
-                                        && u.update_available {
-                                            notify_os(
-                                                "Throne Update Available",
-                                                &format!(
-                                                    "Throne {} -> {} is ready to install from the menu bar.",
-                                                    u.current_version, u.latest_version
-                                                ),
-                                            );
-                                        }
+                                        && u.update_available
+                                    {
+                                        let msg = format!(
+                                            "Throne {} -> {} is ready to install from the menu bar.",
+                                            u.current_version, u.latest_version
+                                        );
+                                        set_msg(msg.clone());
+                                        notify_os("Throne Update Available", &msg);
+                                    } else if let Some(u) = &snap.sentinel_update
+                                        && u.update_available
+                                    {
+                                        let msg = format!(
+                                            "Sentinel {} -> {} is ready to install.",
+                                            u.current_version, u.latest_version
+                                        );
+                                        set_msg(msg.clone());
+                                        notify_os("Throne Sentinel Update Available", &msg);
+                                    } else {
+                                        set_msg("Updates checked".to_string());
+                                    }
                                 }
                                 ActionKind::InstallThroneUpdate => {
                                     notify_os(
@@ -916,10 +982,13 @@ fn main() -> Result<()> {
                                                 .lines()
                                                 .last()
                                                 .unwrap_or("Throne updated successfully");
+                                            set_msg(msg.to_string());
                                             notify_os("Throne Updated", msg);
                                         }
                                         Err(e) => {
-                                            notify_os("Throne Update Failed", &e.to_string());
+                                            let msg = e.to_string();
+                                            set_msg(format!("Throne update failed: {msg}"));
+                                            notify_os("Throne Update Failed", &msg);
                                         }
                                     }
                                 }
@@ -935,10 +1004,13 @@ fn main() -> Result<()> {
                                                 .lines()
                                                 .last()
                                                 .unwrap_or("Throne Sentinel updated");
+                                            set_msg(msg.to_string());
                                             notify_os("Throne Sentinel Updated", msg);
                                         }
                                         Err(e) => {
-                                            notify_os("Self-Update Failed", &e.to_string());
+                                            let msg = e.to_string();
+                                            set_msg(format!("Self-update failed: {msg}"));
+                                            notify_os("Self-Update Failed", &msg);
                                         }
                                     }
                                 }
@@ -947,48 +1019,57 @@ fn main() -> Result<()> {
                                     match run_cli_privileged(&["bypass", &m, "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "DIRECT Bypass Active",
-                                                if msg.is_empty() {
-                                                    "Temporary DIRECT traffic allowed"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Temporary DIRECT traffic allowed"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("DIRECT Bypass Active", text);
                                         }
-                                        Err(e) => notify_os("Bypass Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Bypass failed: {msg}"));
+                                            notify_os("Bypass Failed", &msg);
+                                        }
                                     }
                                 }
                                 ActionKind::Lock => {
                                     match run_cli_privileged(&["lock", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "Guard Armed",
-                                                if msg.is_empty() {
-                                                    "Fail-closed guard & Throne VPN restored"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Fail-closed guard & Throne VPN restored"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("Guard Armed", text);
                                         }
-                                        Err(e) => notify_os("Lock Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Lock failed: {msg}"));
+                                            notify_os("Lock Failed", &msg);
+                                        }
                                     }
                                 }
                                 ActionKind::UnlockDirect => {
                                     match run_cli_privileged(&["unlock-direct", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "Unlocked to DIRECT",
-                                                if msg.is_empty() {
-                                                    "Direct internet restored"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Direct internet restored"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("Unlocked to DIRECT", text);
                                         }
-                                        Err(e) => notify_os("Unlock Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Unlock failed: {msg}"));
+                                            notify_os("Unlock Failed", &msg);
+                                        }
                                     }
                                 }
                                 ActionKind::SwitchToGui => {
@@ -996,33 +1077,37 @@ fn main() -> Result<()> {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
                                             let fallback = format!("Switched to {DESKTOP_APP_LABEL}");
-                                            notify_os(
-                                                "Throne GUI Active",
-                                                if msg.is_empty() {
-                                                    fallback.as_str()
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                fallback.as_str()
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("Throne GUI Active", text);
                                         }
-                                        Err(e) => notify_os("Switch to GUI Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Switch to GUI failed: {msg}"));
+                                            notify_os("Switch to GUI Failed", &msg);
+                                        }
                                     }
                                 }
                                 ActionKind::SwitchToHeadless => {
                                     match run_cli_privileged(&["mode", "headless", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "Throne Headless Active",
-                                                if msg.is_empty() {
-                                                    "Switched to background headless daemon"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Switched to background headless daemon"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("Throne Headless Active", text);
                                         }
                                         Err(e) => {
-                                            notify_os("Switch to Headless Failed", &e.to_string())
+                                            let msg = e.to_string();
+                                            set_msg(format!("Switch to Headless failed: {msg}"));
+                                            notify_os("Switch to Headless Failed", &msg);
                                         }
                                     }
                                 }
@@ -1030,48 +1115,57 @@ fn main() -> Result<()> {
                                     match run_cli_privileged(&["stop", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "All Daemons Unloaded",
-                                                if msg.is_empty() {
-                                                    "Guard & Throne stopped (pure DIRECT)"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Guard & Throne stopped (pure DIRECT)"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("All Daemons Unloaded", text);
                                         }
-                                        Err(e) => notify_os("Stop Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Stop failed: {msg}"));
+                                            notify_os("Stop Failed", &msg);
+                                        }
                                     }
                                 }
                                 ActionKind::StartDaemons => {
                                     match run_cli_privileged(&["start", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "Daemons Started",
-                                                if msg.is_empty() {
-                                                    "Guard & Throne headless active"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Guard & Throne headless active"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("Daemons Started", text);
                                         }
-                                        Err(e) => notify_os("Start Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Start failed: {msg}"));
+                                            notify_os("Start Failed", &msg);
+                                        }
                                     }
                                 }
                                 ActionKind::RestartThrone => {
                                     match run_cli_privileged(&["restart-throne", "--gui-auth"]) {
                                         Ok(msg) => {
                                             refresh_state(&cfg_w, &shared_w, true, false);
-                                            notify_os(
-                                                "Throne Restarted",
-                                                if msg.is_empty() {
-                                                    "Restarted Throne headless"
-                                                } else {
-                                                    &msg
-                                                },
-                                            );
+                                            let text = if msg.is_empty() {
+                                                "Restarted Throne headless"
+                                            } else {
+                                                &msg
+                                            };
+                                            set_msg(text.to_string());
+                                            notify_os("Throne Restarted", text);
                                         }
-                                        Err(e) => notify_os("Restart Failed", &e.to_string()),
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            set_msg(format!("Restart failed: {msg}"));
+                                            notify_os("Restart Failed", &msg);
+                                        }
                                     }
                                 }
                                 _ => {}

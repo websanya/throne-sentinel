@@ -1,20 +1,27 @@
-use super::{quote_win32_arg, strip_verbatim_disk_prefix};
+use super::{
+    format_uac_result, is_valid_uac_result_id, parse_uac_result, quote_win32_arg,
+    strip_verbatim_disk_prefix,
+};
 use anyhow::{Context, Result, bail};
-use sentinel_core::{ControlRequest, ControlResponse};
-use std::io;
+use rand::Rng;
+use sentinel_core::{ControlRequest, ControlResponse, windows_trust};
+use std::io::{self, Read, Write};
 use std::os::windows::{
     ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
     io::{AsRawHandle, FromRawHandle, OwnedHandle},
 };
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use windows_sys::Win32::{
     Foundation::{
         ERROR_CANCELLED, ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE,
         INVALID_HANDLE_VALUE, RPC_E_CHANGED_MODE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, SECURITY_IDENTIFICATION,
+        CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, OPEN_EXISTING, ReadFile, SECURITY_IDENTIFICATION,
         SECURITY_SQOS_PRESENT, WriteFile,
     },
     System::{
@@ -32,6 +39,89 @@ use windows_sys::core::w;
 
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const PIPE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const UAC_LOGS_DIR: &str = r"C:\ProgramData\Throne Sentinel\logs";
+const UAC_RESULT_MAX_READ: usize = 16 * 1024;
+const UAC_SWEEP_MAX_AGE: Duration = Duration::from_secs(600);
+
+fn uac_result_path(result_id: &str) -> Option<PathBuf> {
+    is_valid_uac_result_id(result_id)
+        .then(|| Path::new(UAC_LOGS_DIR).join(format!("uac-{result_id}.txt")))
+}
+
+pub(crate) fn sweep_stale_uac_results() {
+    let dir = Path::new(UAC_LOGS_DIR);
+    let Ok(_dir_guard) = windows_trust::validate_directory_path(dir) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("uac-") || !name.ends_with(".txt") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            continue;
+        }
+        if let Ok(modified) = meta.modified()
+            && now
+                .duration_since(modified)
+                .is_ok_and(|age| age > UAC_SWEEP_MAX_AGE)
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+pub(crate) fn write_uac_result(result_id: &str, ok: bool, message: &str) -> Result<()> {
+    let Some(path) = uac_result_path(result_id) else {
+        bail!("invalid UAC result id");
+    };
+    let dir = Path::new(UAC_LOGS_DIR);
+    let _guard = windows_trust::validate_directory_path(dir)?;
+    let mut file = crate::install_windows::create_protected_file(&path, false)
+        .with_context(|| format!("create UAC result file {}", path.display()))?;
+    let payload = format_uac_result(ok, message);
+    file.write_all(payload.as_bytes())
+        .context("write UAC result file")?;
+    file.sync_all().context("sync UAC result file")?;
+    Ok(())
+}
+
+fn read_uac_result(path: &Path) -> Option<(bool, String)> {
+    let dir = Path::new(UAC_LOGS_DIR);
+    let _dir_guard = windows_trust::validate_directory_path(dir).ok()?;
+    let _path_guard = windows_trust::validate_config_path(path).ok()?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        drop(file);
+        drop(_path_guard);
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    let mut buf = Vec::new();
+    let read_res = (&mut file)
+        .take((UAC_RESULT_MAX_READ + 1) as u64)
+        .read_to_end(&mut buf);
+    drop(file);
+    drop(_path_guard);
+    let _ = std::fs::remove_file(path);
+    read_res.ok()?;
+    parse_uac_result(&buf)
+}
 
 fn time_left_ms(deadline: Instant) -> u32 {
     deadline
@@ -209,12 +299,20 @@ pub(super) fn invoke_elevated_self(args: &[String]) -> Result<String> {
     if args.iter().any(|arg| arg.contains('\0')) {
         bail!("refusing argument containing NUL byte");
     }
+    let mut id_bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut id_bytes);
+    let result_id = hex::encode(id_bytes);
+    let result_path = uac_result_path(&result_id);
+    let mut full_args = Vec::with_capacity(args.len() + 2);
+    full_args.extend(args.iter().cloned());
+    full_args.push("--result-id".to_string());
+    full_args.push(result_id);
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .context("canonicalize current executable path")?;
     let exe: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-    let params: Vec<_> = args.iter().map(|arg| quote_win32_arg(arg)).collect();
+    let params: Vec<_> = full_args.iter().map(|arg| quote_win32_arg(arg)).collect();
     let params: Vec<u16> = params.join(" ").encode_utf16().chain([0]).collect();
     let mut exec = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -246,6 +344,9 @@ pub(super) fn invoke_elevated_self(args: &[String]) -> Result<String> {
         unsafe { CoUninitialize() };
     }
     if let Some(error) = error {
+        if let Some(path) = &result_path {
+            let _ = std::fs::remove_file(path);
+        }
         if error.raw_os_error() == Some(ERROR_CANCELLED as i32) {
             bail!("UAC elevation cancelled by user");
         }
@@ -268,8 +369,14 @@ pub(super) fn invoke_elevated_self(args: &[String]) -> Result<String> {
     if unsafe { GetExitCodeProcess(child.as_raw_handle(), &mut code) } == 0 {
         return Err(io::Error::last_os_error()).context("read elevated command exit code");
     }
+    let uac_result = result_path.as_deref().and_then(read_uac_result);
     if code != 0 {
+        if let Some((_, message)) = uac_result
+            && !message.is_empty()
+        {
+            bail!("{message}");
+        }
         bail!("elevated command exited with code {code}");
     }
-    Ok(String::new())
+    Ok(uac_result.map(|(_, message)| message).unwrap_or_default())
 }
