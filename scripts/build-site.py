@@ -20,8 +20,8 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.4.3"
-RELEASE_DATE = "2026-12-26"
+RELEASE_VERSION = "0.4.4"
+RELEASE_DATE = "2026-12-27"
 DATE_PUBLISHED = "2026-12-09"
 
 HUB_ORIGIN = "https://websanya.github.io/"
@@ -233,7 +233,7 @@ COPY = {
         ),
         "windows_status": (
             "The Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI "
-            "on windows-latest. This release was also tested on a physical Windows 11 x64 PC with Throne 1.4.7."
+            "on windows-latest. Sentinel was also tested on a physical Windows 11 x64 PC with Throne 1.4.7."
         ),
         "copy_label": "Copy",
         "sec_cli_title": "Day-to-day commands and escape hatches",
@@ -293,7 +293,8 @@ COPY = {
             ("v0.4.0", "Windows with WFP filters, Windows Services, named pipes, UAC, and WinGet and Scoop manifests", "Released"),
             ("v0.4.1", "Windows runtime staging, hardened Session 0 user detection, WFP AppID updates, and physical Windows 11 x64 verification", "Released"),
             ("v0.4.2", "Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch", "Released"),
-            (f"v{RELEASE_VERSION}", "Fixed missing & characters in tray menus on Windows, macOS, and Linux", "Current"),
+            ("v0.4.3", "Fixed missing & characters in tray menus on Windows, macOS, and Linux", "Released"),
+            (f"v{RELEASE_VERSION}", "Linux two-chain nftables, hardened headless systemd unit and setuid checks, atomic portable config migration, tray self-update relaunch fix, verified on Ubuntu 26.04.1 LTS", "Current"),
             ("v1.0.0", "Native gpui desktop window and signed installers", "Planned"),
         ],
         "sec_nongoals_title": "Explicit non-goals",
@@ -539,7 +540,8 @@ COPY = {
             ("v0.4.0", "Windows с фильтрами WFP, службами Windows, именованным каналом, UAC и манифестами WinGet и Scoop", "Выпущена"),
             ("v0.4.1", "Копирование рантайма Windows по белому списку, определение пользователя в Session 0, обновления AppID в WFP и проверка на физическом ПК с Windows 11 x64", "Выпущена"),
             ("v0.4.2", "Предварительная проверка пути в Windows-апдейтере, распознавание Core.exe (Throne 1.4.7), возврат результатов UAC, согласованный статус egress в CLI-апдейтере и трее, более надежный запуск десктопного приложения", "Выпущена"),
-            (f"v{RELEASE_VERSION}", "Исправлено пропадание символа & в меню трея на Windows, macOS и Linux", "Текущая"),
+            ("v0.4.3", "Исправлено пропадание символа & в меню трея на Windows, macOS и Linux", "Выпущена"),
+            (f"v{RELEASE_VERSION}", "Двухцепочечный nftables в Linux, харденинг headless-юнита systemd и проверок setuid, атомарный перенос портативного config/, исправление перезапуска трея при self-update, проверка на Ubuntu 26.04.1 LTS", "Текущая"),
             ("v1.0.0", "Нативное окно на gpui и подписанные установщики", "В планах"),
         ],
         "sec_nongoals_title": "Чего проект намеренно не делает",

@@ -4,6 +4,26 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-12-27
+
+Linux `nftables`, systemd headless, updater, and tray relaunch hardening verified live on Ubuntu 26.04.1 LTS (kernel 7.0.0-48-generic, GNOME 50 Wayland, `nftables` v1.1.6, Throne 1.4.6 and 1.4.7).
+
+### Fixed
+
+- Removed `AmbientCapabilities=` and `CapabilityBoundingSet=` from `throne-headless.service` rendering and the example unit so `setuid` `ThroneCore` (`04755 root:root`) retains the capabilities needed for TUN and `table inet throne-guard-<pid>`, and refreshed existing units automatically in `mode headless`, `start`, and `update-throne` (#39).
+- Switched `table inet throne_sentinel` to a two-chain layout (`chain output` accepting DNATed loopback and `meta mark 0x00002023` preroute traffic while excluding `0x00002023` from `sentinel-vpn-marked`; `chain postrouting` allowing `0x00002023` only on `lo`, DHCP/NDP, active VPN TUN prefixes, and coexistence interfaces before `sentinel-drop-orphan-singbox`). Keeps live VPN ICMP and UDP working without `fib daddr oifname` (unsupported in `inet` output on kernel 7.0.0) and blocks leaks after `SIGKILL` of `ThroneCore` (#39, #40).
+- Added orphan `table inet sing-box` cleanup gated by `has_live_singbox_owner_process()` with a `/proc/<pid>/comm` fallback on `PermissionDenied` so reduced-capability `throne-sentineld.service` preserves live `sing-box` tables while `unlock-direct` clears orphaned ones (#39).
+- Hardened `ensure_linux_throne_core_setuid()` with ancestor directory checks up to `/`, `lstat`/`fstat` `(dev, ino)` verification, and fd-based `chmod 04755` before `ldd` and service teardown (#39).
+- Replaced recursive portable `config/` copying in `upgrade_throne_linux()` with atomic `std::fs::rename()`, keeping the `.prev` backup on symlink, non-directory, conflict, or error, and moving a previous `.prev` containing `config` to `<app_path>.prev.<unix_now>` instead of deleting it (#39, #40).
+- Fixed Linux `self-update` tray relaunch to match `throne-sentinel-tray.prev (deleted)` in `/proc/<pid>/exe`, gated `.prev` cleanup on root or inactive `throne-sentineld.service`, and detached the relaunch subshell with null stdio (#39).
+- Passed `-appdata` in `mode gui` and restored `throne-headless.service` on launch failure; preflighted `setuid` before arming `throne-sentineld.service` in `start` and added `disarm_after_headless_failure()` to disarm both units and flush `nftables` when headless fails to start or dies during warmup (#39, #40).
+- Stopped `throne-headless.service` before terminating Throne in `unlock-direct`, polled every 200 ms for up to 4 s for native and `sing-box` tables to disappear, checked unit existence before removal in `rollback`, and replaced `pgrep`/`pkill` in `terminate_throne_linux()` with `/proc/<pid>/exe` plus `/proc/<pid>/comm` fallback (#39, #40).
+- Tightened Unix `is_safe_iface_name()` maximum length from 32 to 15 bytes (`IFNAMSIZ` - 1) (#40).
+
+### Changed
+
+- Updated `docs/linux-nftables.md` and `docs/linux-nftables.ru.md` for the two-chain `nftables` layout and noted `CAP_NET_RAW` (since Linux 5.17) alongside `CAP_NET_ADMIN` for `SO_MARK` (#39).
+
 ## [0.4.3] - 2026-12-26
 
 Tray menus now show the & character correctly in labels and in profile and group names on Windows, macOS, and Linux.
