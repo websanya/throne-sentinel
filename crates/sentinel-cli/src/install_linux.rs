@@ -733,9 +733,12 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
         terminate_throne_linux(12);
 
         if let Err(e) = run_systemctl(&["enable", "--now", "throne-headless.service"]) {
+            disarm_after_headless_failure();
             let _ = std::fs::remove_file(LINUX_HEADLESS_UNIT);
             let _ = run_systemctl(&["daemon-reload"]);
-            return Err(e);
+            return Err(e.context(
+                "throne-headless.service failed to start; disarmed sentineld so you are not locked out",
+            ));
         }
 
         let deadline = Instant::now() + Duration::from_secs(25);
@@ -769,6 +772,17 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
     println!("Linux systemd installation complete. Running verification...");
     crate::install_macos::run_verify(cfg)?;
     Ok(())
+}
+
+/// Best-effort disarm so the user is not locked out when headless Throne cannot start.
+#[cfg(target_os = "linux")]
+fn disarm_after_headless_failure() {
+    let _ = run_systemctl(&["disable", "--now", "throne-headless.service"]);
+    let _ = terminate_throne_linux(8);
+    let _ = run_systemctl(&["disable", "--now", "throne-sentineld.service"]);
+    let mut fw = LinuxNftBackend::new();
+    let _ = fw.flush_all();
+    let _ = fw.flush_native_guards();
 }
 
 #[cfg(target_os = "linux")]
@@ -833,8 +847,16 @@ pub fn run_unlock_direct(
         let ks_ok = client.set_kill_switch(false).is_ok();
         let tun_ok = client.set_tun(false).is_ok();
         if ks_ok || tun_ok {
-            // Give ThroneCore a moment to remove `table inet sing-box` cleanly before flushing.
-            thread::sleep(Duration::from_millis(800));
+            // Poll until ThroneCore removes `table inet sing-box` cleanly before flushing.
+            let poll_deadline = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < poll_deadline {
+                if !LinuxNftBackend::has_sing_box_table()
+                    && LinuxNftBackend::detect_native_guard() != Some(true)
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
         }
     }
 
@@ -1183,7 +1205,12 @@ pub fn run_start_daemons(
             let _ = client.shutdown();
         }
         terminate_throne_linux(12);
-        run_systemctl(&["enable", "--now", "throne-headless.service"])?;
+        if let Err(e) = run_systemctl(&["enable", "--now", "throne-headless.service"]) {
+            disarm_after_headless_failure();
+            return Err(e.context(
+                "throne-headless.service failed to start; disarmed sentineld so you are not locked out",
+            ));
+        }
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut ready = false;
         while Instant::now() < deadline {
@@ -1206,10 +1233,9 @@ pub fn run_start_daemons(
                 .map(|s| s.success())
                 .unwrap_or(false);
             if !headless_active {
-                let _ = run_systemctl(&["disable", "--now", "throne-sentineld.service"]);
-                let _ = LinuxNftBackend::new().flush_all();
+                disarm_after_headless_failure();
                 bail!(
-                    "throne-headless.service never became ready and is no longer active; stopped & disabled throne-sentineld.service and flushed nftables so you are not locked out (inspect `journalctl -u throne-headless`)"
+                    "throne-headless.service never became ready and is no longer active; stopped throne-headless and throne-sentineld and flushed nftables so you are not locked out (inspect `journalctl -u throne-headless`)"
                 );
             }
             println!(

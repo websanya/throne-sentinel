@@ -482,6 +482,9 @@ impl LinuxNftBackend {
         s.push_str("        type filter hook postrouting priority filter + 10; policy accept;\n");
         s.push_str("        meta mark != 0x00002023 accept comment \"sentinel-post-unmarked\"\n");
         s.push_str("        oifname \"lo\" accept comment \"sentinel-post-loopback\"\n");
+        s.push_str("        udp sport 68 udp dport 67 accept comment \"sentinel-post-dhcp4\"\n");
+        s.push_str("        udp sport 546 udp dport 547 accept comment \"sentinel-post-dhcp6\"\n");
+        s.push_str("        meta l4proto ipv6-icmp icmpv6 type { 130, 131, 132, 133, 134, 135, 136, 137, 143 } accept comment \"sentinel-post-ndp\"\n");
         for tun_pat in ["tun*", "utun*", "throne*", "nekoray*", "singbox*"] {
             s.push_str(&format!(
                 "        oifname \"{tun_pat}\" accept comment \"sentinel-post-vpn-tun\"\n"
@@ -885,7 +888,17 @@ table inet sing-box
         assert!(
             postrouting.contains("oifname \"wg0\" accept comment \"sentinel-post-coex-iface\"")
         );
-        assert!(postrouting.contains("drop comment \"sentinel-drop-orphan-singbox\""));
+        let drop_pos = postrouting
+            .find("drop comment \"sentinel-drop-orphan-singbox\"")
+            .expect("postrouting drop");
+        for comment in [
+            "sentinel-post-dhcp4",
+            "sentinel-post-dhcp6",
+            "sentinel-post-ndp",
+        ] {
+            let pos = postrouting.find(comment).expect(comment);
+            assert!(pos < drop_pos, "{comment} must precede orphan drop");
+        }
         assert!(rules.contains(
             "meta mark != 0 meta mark != 0x00002023 accept comment \"sentinel-vpn-marked\""
         ));

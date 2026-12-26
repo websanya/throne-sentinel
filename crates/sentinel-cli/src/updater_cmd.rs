@@ -1075,8 +1075,29 @@ fn upgrade_throne_linux(
     crate::install_linux::terminate_throne_linux(12);
 
     if backup_dir.exists() {
-        std::fs::remove_dir_all(&backup_dir)
-            .with_context(|| format!("remove stale backup {}", backup_dir.display()))?;
+        // A backup kept after a refused portable config migration may hold the only copy of
+        // the user's config: move it aside under a unique name instead of deleting it.
+        match std::fs::symlink_metadata(backup_dir.join("config")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::remove_dir_all(&backup_dir)
+                    .with_context(|| format!("remove stale backup {}", backup_dir.display()))?;
+            }
+            Ok(_) | Err(_) => {
+                let base = cfg.throne.app_path.trim_end_matches('/');
+                let kept = PathBuf::from(format!("{base}.prev.{}", sentinel_core::ipc::unix_now()));
+                std::fs::rename(&backup_dir, &kept).with_context(|| {
+                    format!(
+                        "preserve backup {} -> {}",
+                        backup_dir.display(),
+                        kept.display()
+                    )
+                })?;
+                eprintln!(
+                    "[updater] kept previous backup with portable config at {}",
+                    kept.display()
+                );
+            }
+        }
     }
     if target_dir.exists() {
         std::fs::rename(&target_dir, &backup_dir).with_context(|| {
