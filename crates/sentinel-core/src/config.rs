@@ -621,8 +621,9 @@ pub fn is_safe_iface_name(name: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
+        // Linux and macOS kernel interface names fit IFNAMSIZ (16 bytes incl. NUL).
         !name.is_empty()
-            && name.len() <= 32
+            && name.len() <= 15
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
@@ -788,6 +789,14 @@ dashboard_addr = "127.0.0.1:19097"
 
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         assert_eq!(SentinelConfig::default().firewall.interface, "auto");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_interface_names_respect_ifnamsiz() {
+        assert!(is_safe_iface_name("enp0s31f6"));
+        assert!(is_safe_iface_name("abcdefghijklmno"));
+        assert!(!is_safe_iface_name("abcdefghijklmnop"));
     }
 
     #[cfg(windows)]
