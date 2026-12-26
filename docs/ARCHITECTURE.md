@@ -2,7 +2,7 @@
 
 `throne-sentinel` runs as a split-privilege control plane around `Throne --headless`. It keeps the network kill switch fail closed even if Throne crashes, restarts, or boots after the OS network stack, while keeping day-to-day UI and CLI operations unprivileged.
 
-Version `v0.4.2` supports all three platforms (3/3).
+Version `v0.4.3` supports all three platforms (3/3).
 
 | Platform | Firewall | Service manager | Privileged control |
 |---|---|---|---|
