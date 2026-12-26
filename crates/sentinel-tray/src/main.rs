@@ -568,6 +568,14 @@ fn build_menu_spec(snap: &AppSnapshot, dashboard_ready: bool) -> Vec<MenuNode> {
     nodes
 }
 
+fn escape_muda_mnemonic(label: &str) -> std::borrow::Cow<'_, str> {
+    if !label.contains('&') {
+        std::borrow::Cow::Borrowed(label)
+    } else {
+        std::borrow::Cow::Owned(label.replace('&', "&&"))
+    }
+}
+
 fn append_nodes_to_submenu(
     sub: &Submenu,
     nodes: &[MenuNode],
@@ -576,14 +584,14 @@ fn append_nodes_to_submenu(
     for node in nodes {
         match node {
             MenuNode::Label(text) => {
-                let _ = sub.append(&MenuItem::new(text, false, None));
+                let _ = sub.append(&MenuItem::new(escape_muda_mnemonic(text), false, None));
             }
             MenuNode::Item {
                 label,
                 enabled,
                 action,
             } => {
-                let item = MenuItem::new(label, *enabled, None);
+                let item = MenuItem::new(escape_muda_mnemonic(label), *enabled, None);
                 actions.insert(item.id().clone(), action.clone());
                 let _ = sub.append(&item);
             }
@@ -592,7 +600,7 @@ fn append_nodes_to_submenu(
                 enabled,
                 items,
             } => {
-                let nested = Submenu::new(label, *enabled);
+                let nested = Submenu::new(escape_muda_mnemonic(label), *enabled);
                 append_nodes_to_submenu(&nested, items, actions);
                 let _ = sub.append(&nested);
             }
@@ -614,14 +622,14 @@ fn build_menu(
     for node in &spec {
         match node {
             MenuNode::Label(text) => {
-                let _ = menu.append(&MenuItem::new(text, false, None));
+                let _ = menu.append(&MenuItem::new(escape_muda_mnemonic(text), false, None));
             }
             MenuNode::Item {
                 label,
                 enabled,
                 action,
             } => {
-                let item = MenuItem::new(label, *enabled, None);
+                let item = MenuItem::new(escape_muda_mnemonic(label), *enabled, None);
                 actions.insert(item.id().clone(), action.clone());
                 let _ = menu.append(&item);
             }
@@ -630,7 +638,7 @@ fn build_menu(
                 enabled,
                 items,
             } => {
-                let sub = Submenu::new(label, *enabled);
+                let sub = Submenu::new(escape_muda_mnemonic(label), *enabled);
                 append_nodes_to_submenu(&sub, items, &mut actions);
                 let _ = menu.append(&sub);
             }
@@ -1186,6 +1194,26 @@ mod tests {
     use sentinel_api::types::{ThroneCapabilities, ThroneProfile, ThroneStatus};
     use sentinel_api::{EgressResult, UpdateCheckResult};
     use sentinel_core::{DaemonStatus, ipc::unix_now};
+
+    #[test]
+    fn escape_muda_mnemonic_doubles_ampersands_for_muda() {
+        use std::borrow::Cow;
+
+        let plain = escape_muda_mnemonic("Plain Label");
+        assert!(matches!(plain, Cow::Borrowed(_)));
+        assert_eq!(plain, "Plain Label");
+
+        assert_eq!(
+            escape_muda_mnemonic("Pause Guard & VPN"),
+            "Pause Guard && VPN"
+        );
+        assert_eq!(escape_muda_mnemonic("A & B & C"), "A && B && C");
+
+        let spec = build_menu_spec(&healthy_snapshot(), true);
+        let (label, _) = find_item(&spec, &ActionKind::DeepTest).unwrap();
+        assert!(label.contains(" & "));
+        assert_eq!(escape_muda_mnemonic(label), "Deep Test (Ping, IP && Speed)");
+    }
 
     #[test]
     fn tooltip_reports_guard_and_fits_windows_limit() {
