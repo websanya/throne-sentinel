@@ -105,7 +105,7 @@
         "@id": "https://websanya.ru/#/schema/person/d2396e7429f1981ab0b746873ae3a117"
       },
       "datePublished": "2026-12-09",
-      "dateModified": "2026-12-25",
+      "dateModified": "2026-12-26",
       "relatedLink": [
         "https://websanya.github.io/muos-observer/",
         "https://websanya.ru/"
@@ -133,12 +133,12 @@
       "programmingLanguage": "Rust",
       "operatingSystem": "macOS 13+, Linux (nftables + systemd), Windows 10/11 (x64, ARM64)",
       "applicationCategory": "SecurityApplication",
-      "softwareVersion": "0.4.1",
+      "softwareVersion": "0.4.2",
       "datePublished": "2026-12-09",
-      "dateModified": "2026-12-25",
+      "dateModified": "2026-12-26",
       "license": "https://opensource.org/license/mit",
-      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1",
-      "releaseNotes": "https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1",
+      "downloadUrl": "https://github.com/websanya/throne-sentinel/releases/tag/v0.4.2",
+      "releaseNotes": "https://github.com/websanya/throne-sentinel/releases/tag/v0.4.2",
       "installUrl": "https://github.com/websanya/homebrew-tap",
       "softwareRequirements": "macOS 13+, Linux with nftables and systemd, or Windows 10/11 (x64, ARM64). Throne 1.4.6+ with the local API enabled.",
       "softwareHelp": "https://github.com/websanya/throne-sentinel/blob/main/docs/ARCHITECTURE.md",
@@ -249,7 +249,7 @@
       </nav>
 
       <section class="hero">
-        <span class="eyebrow">v0.4.1 · macOS · Linux · Windows</span>
+        <span class="eyebrow">v0.4.2 · macOS · Linux · Windows</span>
         <h1>Fail-closed guard and controller for Throne headless</h1>
         <p class="lead">If Throne crashes, traffic can escape the tunnel. throne-sentinel keeps a fallback firewall armed through PF on macOS, nftables on Linux, and WFP on Windows. Use the tray or local Battle-Card to check the guard and switch profiles.</p>
         <div class="pill-row">
@@ -322,11 +322,11 @@ sudo throne-sentinel verify</code></pre>
               <span>Debian / Ubuntu (.deb)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-deb">Copy</button>
             </div>
-            <pre><code id="code-install-deb">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/throne-sentinel_0.4.1_amd64.deb &amp;&amp;
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/SHA256SUMS.txt &amp;&amp;
-deb_checksum=$(awk &#x27;$2 == &quot;throne-sentinel_0.4.1_amd64.deb&quot;&#x27; SHA256SUMS.txt) &amp;&amp;
+            <pre><code id="code-install-deb">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.2/throne-sentinel_0.4.2_amd64.deb &amp;&amp;
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.2/SHA256SUMS.txt &amp;&amp;
+deb_checksum=$(awk &#x27;$2 == &quot;throne-sentinel_0.4.2_amd64.deb&quot;&#x27; SHA256SUMS.txt) &amp;&amp;
 [ -n &quot;$deb_checksum&quot; ] &amp;&amp; printf &#x27;%s\n&#x27; &quot;$deb_checksum&quot; | sha256sum -c - &amp;&amp;
-sudo apt install ./throne-sentinel_0.4.1_amd64.deb &amp;&amp;
+sudo apt install ./throne-sentinel_0.4.2_amd64.deb &amp;&amp;
 sudoedit /etc/throne-sentinel/config.toml &amp;&amp;
 sudo systemctl enable --now throne-sentineld.service &amp;&amp;
 throne-sentinel verify</code></pre>
@@ -348,7 +348,7 @@ throne-sentinel verify</code></pre>
         </div>
         <div class="tab-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows">
           <p class="section-intro">Download the x64 (amd64) or ARM64 ZIP and verify its SHA-256 against SHA256SUMS.txt before extracting. Start Throne with its local API enabled, then open PowerShell as administrator in the extracted directory.</p>
-          <p class="section-intro"><a href="https://github.com/websanya/throne-sentinel/releases/tag/v0.4.1">Release v0.4.1</a> · <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.md">Windows setup guide</a></p>
+          <p class="section-intro"><a href="https://github.com/websanya/throne-sentinel/releases/tag/v0.4.2">Release v0.4.2</a> · <a href="https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.md">Windows setup guide</a></p>
           <p class="section-intro">The Windows binaries are unsigned, so SmartScreen may prompt. Windows tests run in CI on windows-latest. This release was also tested on a physical Windows 11 x64 PC with Throne 1.4.7.</p>
           <div class="code-block">
             <div class="code-bar">
@@ -365,8 +365,8 @@ throne-sentinel verify</code></pre>
               <span>Standalone (macOS)</span>
               <button type="button" class="copy-btn" data-copy-target="code-install-releases">Copy</button>
             </div>
-            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/throne-sentinel-v0.4.1-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.1/SHA256SUMS.txt
+            <pre><code id="code-install-releases">curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.2/throne-sentinel-v0.4.2-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.2/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*</code></pre>
           </div>
@@ -503,6 +503,11 @@ dynamic_rules_command = &quot;/Library/Application Support/Throne Sentinel/hooks
             <tr>
               <th scope="row">v0.4.1</th>
               <td>Windows runtime staging, hardened Session 0 user detection, WFP AppID updates, and physical Windows 11 x64 verification</td>
+              <td>Released</td>
+            </tr>
+            <tr>
+              <th scope="row">v0.4.2</th>
+              <td>Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch</td>
               <td>Current</td>
             </tr>
             <tr>

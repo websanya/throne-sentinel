@@ -4,6 +4,26 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-26
+
+Windows updater pre-checks, `Core.exe` AppID recognition, UAC result reporting, and desktop process launch hardening, verified on a physical Windows 11 x64 PC with Throne 1.4.6 and 1.4.7. Also includes dashboard and egress routing fixes for all platforms.
+
+### Fixed
+
+- Fixed Windows `update-throne` to check that `Throne.exe` exists at `throne.app_path` before downloading or extracting, rejecting per-user GUI-only installs upfront with an actionable message pointing to `install --with-headless` (#35).
+- Made `wait_for_throne_exit`, `terminate_updated_throne`, and `windows_wfp` recognize `Core.exe` (Throne 1.4.7) alongside `ThroneCore.exe`, validating image paths as a sibling `Throne.exe`, `core\`, or `<ProgramFiles>\Throne Core\` so unrelated binaries such as Adobe `CoreSync.exe` never match (#35).
+- Elevated UAC actions now report their actual errors and non-fatal notices back to the caller instead of failing silently under `SW_HIDE`, using an internal correlation ID (`--result-id`) and a protected result file in `C:\ProgramData\Throne Sentinel\logs` (#35).
+- Made Windows `stop` remove `status.json` only after `flush_firewall()` succeeds and path validation passes, and return any wait timeout error (#35).
+- Made headless startup retry Throne API `409` responses while Throne finishes starting or stopping, emit a non-fatal notice instead of rolling back a healthy install when post-install resume fails, and made `mode gui` wait up to 12s for a local API, restore `ThroneHeadless` on launch failure, and emit a notice when the GUI stays alive without a local API (#35).
+- Reset the disabled state of top-bar action buttons (Refresh, Check Public IP, Check for Updates, Copy Diagnostics) in the `doAction` `finally` block of the Battle-Card dashboard (`dashboard.js`) (#35).
+
+### Changed
+
+- Cleaned up `.prev.<PID>` backups after a successful upgrade or self-update, falling back to `MoveFileExW(..., MOVEFILE_DELAY_UNTIL_REBOOT)` when Windows holds a lock on the running binary (#35).
+- Made the CLI updater and tray state share `sentinel_core::ipc::classify_egress_routing`, checking `DaemonStatus.at` freshness (`<= 120s`) and failing closed on unknown state, with direct checks running only when bypass or direct mode is fresh or the daemon is confirmed stopped with the kill switch disarmed (#35).
+- Ran Windows tray notifications through a detached `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` WinRT toast (#35).
+- Made Windows `launch_desktop_process` add `TOKEN_ADJUST_DEFAULT` and `TOKEN_ADJUST_SESSIONID`, enable `SeIncreaseQuotaPrivilege` and `SeImpersonatePrivilege` best-effort, set `lpCurrentDirectory` to the executable directory, and group `explorer.exe` by `(session_id, user_sid)` (#35).
+
 ## [0.4.1] - 2026-12-25
 
 Windows headless installs from per-user Throne paths and SSH Session 0 are supported, and WFP AppID resolution is hardened based on physical Windows 11 x64 testing. Dependencies and CI workflows are refreshed.

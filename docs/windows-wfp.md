@@ -84,13 +84,15 @@ The release also renders WinGet `1.28.0` manifests for portable installs, though
 
 The local control pipe is `\\.\pipe\throne-sentineld`. Its protected DACL, `D:P(A;;GA;;;SY)(A;;GA;;;BA)`, grants access to LocalSystem and built-in administrators. `PIPE_REJECT_REMOTE_CLIENTS` rejects remote clients. The tray uses UAC for privileged actions via `ShellExecuteExW` with the `runas` verb. Use an elevated terminal for `install`, `verify`, and `rollback`.
 
-`ThroneHeadless` runs as `LocalSystem`. The service checks that the Throne executable tree is protected against unprivileged writes. When switching back with `throne-sentinel mode gui`, Sentinel stops the headless service and, where needed, grants the configured desktop account access to the shared Throne `config` directory before starting the GUI.
+`ThroneHeadless` runs as `LocalSystem`. The service checks that the Throne executable tree is protected against unprivileged writes. When switching back with `throne-sentinel mode gui`, Sentinel stops the headless service and, where needed, grants the configured desktop account access to the shared Throne `config` directory before starting the GUI. It then waits up to 12 seconds for a local API, restores `ThroneHeadless` if the desktop GUI fails to launch, and emits a non-fatal notice if the GUI stays alive without a local API.
 
 ## Updates
 
 `self-update` and `update-throne` verify release checksums and require trusted paths and ACLs for the installation. `update-throne` stages a replacement directory next to the installed Throne directory, renames the old directory to a `.prev.<PID>` backup, then renames the staged directory into place. It attempts to restore the previous installation if startup or verification fails. Once `throne.app_path` points to `%ProgramFiles%\Throne`, `throne-sentinel update-throne` updates that protected copy, and changes made directly in `%APPDATA%\Throne` do not propagate automatically.
 
 `self-update` renames each existing binary to `.prev.<PID>` and writes its replacement with a protected ACL. If the swap or service restart fails, the updater attempts to restore the backups. Each rename is atomic. The full update spans multiple filesystem operations.
+
+`update-throne` checks that `Throne.exe` exists at `throne.app_path` before downloading or extracting, so a per-user GUI-only install is rejected upfront with a message pointing to `install --with-headless`. After a successful upgrade or self-update, `.prev.<PID>` backups are removed. If Windows still holds a backup locked, it is deleted at the next reboot.
 
 ## Recovery and removal
 
