@@ -1,5 +1,5 @@
 use super::{
-    format_uac_result, is_valid_result_nonce, parse_uac_result, quote_win32_arg,
+    format_uac_result, is_valid_uac_result_id, parse_uac_result, quote_win32_arg,
     strip_verbatim_disk_prefix,
 };
 use anyhow::{Context, Result, bail};
@@ -43,8 +43,9 @@ const UAC_LOGS_DIR: &str = r"C:\ProgramData\Throne Sentinel\logs";
 const UAC_RESULT_MAX_READ: usize = 16 * 1024;
 const UAC_SWEEP_MAX_AGE: Duration = Duration::from_secs(600);
 
-fn uac_result_path(nonce: &str) -> Option<PathBuf> {
-    is_valid_result_nonce(nonce).then(|| Path::new(UAC_LOGS_DIR).join(format!("uac-{nonce}.txt")))
+fn uac_result_path(result_id: &str) -> Option<PathBuf> {
+    is_valid_uac_result_id(result_id)
+        .then(|| Path::new(UAC_LOGS_DIR).join(format!("uac-{result_id}.txt")))
 }
 
 pub(crate) fn sweep_stale_uac_results() {
@@ -79,9 +80,9 @@ pub(crate) fn sweep_stale_uac_results() {
     }
 }
 
-pub(crate) fn write_uac_result(nonce: &str, ok: bool, message: &str) -> Result<()> {
-    let Some(path) = uac_result_path(nonce) else {
-        bail!("invalid UAC result nonce");
+pub(crate) fn write_uac_result(result_id: &str, ok: bool, message: &str) -> Result<()> {
+    let Some(path) = uac_result_path(result_id) else {
+        bail!("invalid UAC result id");
     };
     let dir = Path::new(UAC_LOGS_DIR);
     let _guard = windows_trust::validate_directory_path(dir)?;
@@ -298,14 +299,14 @@ pub(super) fn invoke_elevated_self(args: &[String]) -> Result<String> {
     if args.iter().any(|arg| arg.contains('\0')) {
         bail!("refusing argument containing NUL byte");
     }
-    let mut nonce_bytes = [0u8; 16];
-    rand::rng().fill_bytes(&mut nonce_bytes);
-    let nonce = hex::encode(nonce_bytes);
-    let result_path = uac_result_path(&nonce);
+    let mut id_bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut id_bytes);
+    let result_id = hex::encode(id_bytes);
+    let result_path = uac_result_path(&result_id);
     let mut full_args = Vec::with_capacity(args.len() + 2);
     full_args.extend(args.iter().cloned());
-    full_args.push("--result-nonce".to_string());
-    full_args.push(nonce);
+    full_args.push("--result-id".to_string());
+    full_args.push(result_id);
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)

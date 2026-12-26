@@ -28,9 +28,9 @@ struct Cli {
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
-    /// Internal nonce used to pass elevated UAC status messages back to the caller
+    /// Internal correlation ID used to pass elevated UAC status messages back to the caller
     #[arg(long, global = true, hide = true)]
-    result_nonce: Option<String>,
+    result_id: Option<String>,
 
     #[command(subcommand)]
     command: Commands,
@@ -351,9 +351,9 @@ fn format_status_human(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     #[cfg(target_os = "windows")]
-    if let Some(nonce) = cli.result_nonce.clone()
+    if let Some(result_id) = cli.result_id.clone()
         && daemon_ipc::is_root()
-        && daemon_ipc::is_valid_result_nonce(&nonce)
+        && daemon_ipc::is_valid_uac_result_id(&result_id)
     {
         daemon_ipc::sweep_stale_uac_results();
         let res = SentinelConfig::load(cli.config.as_deref()).and_then(|cfg| run_command(cli, cfg));
@@ -361,7 +361,7 @@ fn main() -> Result<()> {
             Ok(()) => daemon_ipc::take_uac_notices(),
             Err(err) => format!("{err:#}"),
         };
-        let _ = daemon_ipc::write_uac_result(&nonce, res.is_ok(), &msg);
+        let _ = daemon_ipc::write_uac_result(&result_id, res.is_ok(), &msg);
         return res;
     }
     let cfg = SentinelConfig::load(cli.config.as_deref())?;

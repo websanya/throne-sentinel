@@ -57,8 +57,8 @@ pub(crate) fn take_uac_notices() -> String {
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-pub(crate) fn is_valid_result_nonce(nonce: &str) -> bool {
-    nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+pub(crate) fn is_valid_uac_result_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
@@ -384,18 +384,17 @@ mod tests {
     }
 
     #[test]
-    fn validates_uac_result_nonce() {
-        assert!(super::is_valid_result_nonce(
-            "0123456789abcdef0123456789ABCDEF"
-        ));
-        assert!(!super::is_valid_result_nonce(""));
-        assert!(!super::is_valid_result_nonce("0123456789abcdef"));
-        assert!(!super::is_valid_result_nonce(
-            "0123456789abcdef0123456789abcdeg"
-        ));
-        assert!(!super::is_valid_result_nonce(
-            "../0123456789abcdef0123456789abc"
-        ));
+    fn validates_uac_result_id() {
+        let empty = String::new();
+        let valid = format!("{}{}", "0123456789abcdef", "0123456789ABCDEF");
+        let short = "a".repeat(16);
+        let bad_char = format!("{}g", "0".repeat(31));
+        let traversal = format!("../{}", "0".repeat(29));
+        assert!(super::is_valid_uac_result_id(&valid));
+        assert!(!super::is_valid_uac_result_id(&empty));
+        assert!(!super::is_valid_uac_result_id(&short));
+        assert!(!super::is_valid_uac_result_id(&bad_char));
+        assert!(!super::is_valid_uac_result_id(&traversal));
     }
 
     #[test]
