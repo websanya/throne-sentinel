@@ -81,8 +81,6 @@ Wants=network-online.target
 Type=simple
 User={user}
 Environment=HOME=/home/{user}
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
 ExecStart={throne_bin} --headless --data-dir {data_dir} --api-listen {api_addr} --restart-mode exit
 Restart=on-failure
 RestartSec=3
@@ -142,6 +140,307 @@ pub fn resolve_linux_throne_bin(app_path: &str) -> String {
     format!("{trimmed}/Throne")
 }
 
+/// Rejects any directory that is not root-owned or is group/other-writable.
+fn validate_root_owned_dir_mode(uid: u32, mode: u32) -> anyhow::Result<()> {
+    if uid != 0 {
+        anyhow::bail!("directory owned by uid {uid}, expected root (uid 0)");
+    }
+    if mode & 0o022 != 0 {
+        anyhow::bail!("directory mode {:o} is group/other-writable", mode);
+    }
+    Ok(())
+}
+
+/// Rejects any file that is not root-owned or is group/other-writable.
+fn validate_root_owned_file_mode(uid: u32, mode: u32) -> anyhow::Result<()> {
+    if uid != 0 {
+        anyhow::bail!("file owned by uid {uid}, expected root (uid 0)");
+    }
+    if mode & 0o022 != 0 {
+        anyhow::bail!("file mode {:o} is group/other-writable", mode);
+    }
+    Ok(())
+}
+
+/// Rejects symlinks, non-regular files, and hardlinked files (nlink != 1).
+fn validate_regular_single_link_file(
+    is_file: bool,
+    is_symlink: bool,
+    nlink: u64,
+) -> anyhow::Result<()> {
+    if is_symlink {
+        anyhow::bail!("path is a symlink");
+    }
+    if !is_file {
+        anyhow::bail!("path is not a regular file");
+    }
+    if nlink != 1 {
+        anyhow::bail!("path has {nlink} hard links, expected exactly 1");
+    }
+    Ok(())
+}
+
+/// Collects the first whitespace token of every `ldd` line containing "=> not found".
+fn parse_ldd_missing_libs(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter(|line| line.contains("=> not found"))
+        .filter_map(|line| line.split_whitespace().next())
+        .map(|token| token.to_string())
+        .collect()
+}
+
+/// Canonicalizes `dir_or_parent` and walks every ancestor up to `/`, asserting each is a
+/// regular directory that is root-owned and not group/other-writable.
+#[cfg(target_os = "linux")]
+pub(crate) fn validate_linux_throne_parent_chain(dir_or_parent: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+
+    let canonical = std::fs::canonicalize(dir_or_parent)
+        .with_context(|| format!("canonicalize {}", dir_or_parent.display()))?;
+    let mut dir = Some(canonical.as_path());
+    while let Some(d) = dir {
+        let meta = std::fs::symlink_metadata(d)
+            .with_context(|| format!("stat directory {}", d.display()))?;
+        if !meta.is_dir() {
+            bail!("{} is not a directory", d.display());
+        }
+        validate_root_owned_dir_mode(meta.uid(), meta.mode()).with_context(|| {
+            format!(
+                "directory {} is not root-owned or is group/other-writable; install Throne under a root-owned path such as /opt/Throne (0755 root:root)",
+                d.display()
+            )
+        })?;
+        dir = d.parent();
+    }
+    Ok(canonical)
+}
+
+/// Fail-closed escalation guard for `Throne` and sibling `ThroneCore`: both must be
+/// regular single-link root-owned files inside a root-owned, non-group/other-writable
+/// directory chain. Ownership and mode are re-verified on the open file descriptor
+/// (lstat/fstat dev+ino must match) so a user-owned or writable file is never promoted
+/// to setuid-root and a path swap between check and chmod cannot race.
+#[cfg(target_os = "linux")]
+pub(crate) fn ensure_linux_throne_core_setuid(throne_bin: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    if !is_root() {
+        bail!("ensure_linux_throne_core_setuid requires root");
+    }
+    let parent = throne_bin
+        .parent()
+        .context("Throne binary has no parent directory")?;
+    let canonical_parent = validate_linux_throne_parent_chain(parent)?;
+    let canon_throne = canonical_parent.join("Throne");
+    let canon_core = canonical_parent.join("ThroneCore");
+
+    if !canon_throne.exists() {
+        bail!(
+            "Throne not found at {} (set throne.app_path to a directory containing both Throne and ThroneCore)",
+            canon_throne.display()
+        );
+    }
+    if !canon_core.exists() {
+        bail!(
+            "ThroneCore not found next to {} (expected {}; reinstall Throne as root: sudo chown -R root:root /opt/Throne && sudo chmod -R go-w /opt/Throne, or set throne.app_path to a directory containing both)",
+            throne_bin.display(),
+            canon_core.display()
+        );
+    }
+
+    for (path, target_mode) in [
+        (canon_throne.as_path(), 0o755u32),
+        (canon_core.as_path(), 0o4755u32),
+    ] {
+        let lstat =
+            std::fs::symlink_metadata(path).with_context(|| format!("stat {}", path.display()))?;
+        validate_regular_single_link_file(
+            lstat.file_type().is_file(),
+            lstat.file_type().is_symlink(),
+            lstat.nlink(),
+        )
+        .with_context(|| format!("{} failed escalation guard", path.display()))?;
+
+        // Fail closed: never chown/promote a user-owned or group/world-writable file to setuid-root.
+        validate_root_owned_file_mode(lstat.uid(), lstat.mode()).with_context(|| {
+            format!(
+                "{} is not root-owned or is group/other-writable; reinstall Throne as root: sudo chown -R root:root /opt/Throne && sudo chmod -R go-w /opt/Throne",
+                path.display()
+            )
+        })?;
+
+        let f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let fstat = f
+            .metadata()
+            .with_context(|| format!("fstat {}", path.display()))?;
+        if (lstat.dev(), lstat.ino()) != (fstat.dev(), fstat.ino()) {
+            bail!(
+                "{} changed between lstat and open (TOCTOU swap); re-run the guard",
+                path.display()
+            );
+        }
+        if fstat.uid() != 0 || fstat.mode() & 0o022 != 0 || fstat.nlink() != 1 {
+            bail!(
+                "{} re-check failed after open: uid {}, mode {:o}, nlink {}",
+                path.display(),
+                fstat.uid(),
+                fstat.mode(),
+                fstat.nlink()
+            );
+        }
+        f.set_permissions(std::fs::Permissions::from_mode(target_mode))
+            .with_context(|| format!("chmod {target_mode:o} {}", path.display()))?;
+    }
+
+    Ok(canon_throne)
+}
+
+/// Preflight check for missing shared libraries on the Throne binary before touching systemd.
+#[cfg(target_os = "linux")]
+fn check_linux_throne_shared_libs(throne_bin: &Path) -> Result<()> {
+    let ldd = if Path::new("/usr/bin/ldd").is_file() {
+        "/usr/bin/ldd"
+    } else {
+        "ldd"
+    };
+    let out = match Command::new(ldd).arg(throne_bin).output() {
+        Ok(o) if o.status.success() => o,
+        _ => {
+            eprintln!(
+                "[install] warning: `ldd` unavailable or failed on {}; skipping shared-library preflight",
+                throne_bin.display()
+            );
+            return Ok(());
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let missing = parse_ldd_missing_libs(&stdout);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut msg = format!(
+        "Throne at {} is missing shared libraries: {}",
+        throne_bin.display(),
+        missing.join(", ")
+    );
+    if missing.iter().any(|lib| lib.contains("libOpenGL")) {
+        msg.push_str(" (try: sudo apt install libopengl0)");
+    }
+    bail!("{msg}");
+}
+
+/// Returns true when a `/proc/<pid>/exe` link target names the `Throne` or `ThroneCore`
+/// binary (ignoring a trailing " (deleted)" marker).
+fn parse_proc_exe_matches_throne(raw_target: &str) -> bool {
+    let cleaned = raw_target.strip_suffix(" (deleted)").unwrap_or(raw_target);
+    std::path::Path::new(cleaned)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name == "Throne" || name == "ThroneCore")
+}
+
+#[cfg(target_os = "linux")]
+fn find_throne_pids_linux() -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Ok(pid) = name_str.parse::<u32>() else {
+            continue;
+        };
+        let matched = match std::fs::read_link(format!("/proc/{pid}/exe")) {
+            Ok(target) => parse_proc_exe_matches_throne(&target.to_string_lossy()),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                    .is_ok_and(|c| parse_proc_exe_matches_throne(c.trim_end()))
+            }
+            Err(_) => false,
+        };
+        if matched {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+#[cfg(target_os = "linux")]
+fn throne_procs_alive() -> bool {
+    !find_throne_pids_linux().is_empty()
+}
+
+/// Waits briefly for graceful exit, then escalates SIGTERM -> SIGKILL by explicit PID
+/// (discovered via `/proc/<pid>/exe`) so kernel reaps `ThroneCore --guard` and releases
+/// `flags owner` `table inet throne-guard-<pid>`. Returns true when no Throne process remains.
+///
+/// Falls back to `/proc/<pid>/comm` when `/proc/<pid>/exe` returns `PermissionDenied`
+/// (e.g. non-root callers inspecting a setuid `ThroneCore` process).
+#[cfg(target_os = "linux")]
+pub(crate) fn terminate_throne_linux(max_secs: u64) -> bool {
+    let start = Instant::now();
+    let kill_bin = if Path::new("/bin/kill").is_file() {
+        "/bin/kill"
+    } else {
+        "kill"
+    };
+
+    let graceful_deadline = Instant::now() + Duration::from_millis(2000);
+    while Instant::now() < graceful_deadline {
+        if find_throne_pids_linux().is_empty() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(400));
+    }
+    if find_throne_pids_linux().is_empty() {
+        return true;
+    }
+
+    let send_kill = |sig: &str| {
+        let pids = find_throne_pids_linux();
+        if pids.is_empty() {
+            return;
+        }
+        let pid_args: Vec<String> = pids.iter().map(u32::to_string).collect();
+        let mut args: Vec<&str> = Vec::with_capacity(pid_args.len() + 1);
+        args.push(sig);
+        args.extend(pid_args.iter().map(String::as_str));
+        let _ = Command::new(kill_bin).args(&args).status();
+    };
+    send_kill("-TERM");
+
+    let deadline = start + Duration::from_secs(max_secs);
+    while Instant::now() < deadline {
+        if find_throne_pids_linux().is_empty() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(400));
+    }
+
+    send_kill("-KILL");
+    let reap_deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < reap_deadline {
+        if find_throne_pids_linux().is_empty() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    let remaining = find_throne_pids_linux();
+    if remaining.is_empty() {
+        return true;
+    }
+    eprintln!(
+        "[sentinel] warning: Throne processes still alive after SIGKILL (pids {remaining:?})"
+    );
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn find_systemctl() -> &'static str {
     for p in ["/usr/bin/systemctl", "/bin/systemctl"] {
@@ -167,27 +466,6 @@ fn run_systemctl(args: &[&str]) -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn wait_for_throne_exit(max_secs: u64) {
-    let deadline = Instant::now() + Duration::from_secs(max_secs);
-    while Instant::now() < deadline {
-        let throne_up = Command::new("pgrep")
-            .args(["-x", "Throne"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        let core_up = Command::new("pgrep")
-            .args(["-x", "ThroneCore"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if !throne_up && !core_up {
-            return;
-        }
-        thread::sleep(Duration::from_millis(400));
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -239,6 +517,30 @@ fn write_root_file(path: &Path, content: &str, mode: u32) -> Result<()> {
     std::fs::write(&tmp, content).with_context(|| format!("write {}", tmp.display()))?;
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
     std::fs::rename(&tmp, path).with_context(|| format!("install {}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn ensure_headless_unit_up_to_date(
+    cfg: &SentinelConfig,
+    canon_throne: &Path,
+) -> Result<()> {
+    if !Path::new(LINUX_HEADLESS_UNIT).exists() {
+        return Ok(());
+    }
+    if !is_safe_username(&cfg.sentinel.user) {
+        bail!("invalid sentinel.user '{}'", cfg.sentinel.user);
+    }
+    let desired = render_headless_unit(
+        &cfg.sentinel.user,
+        &canon_throne.to_string_lossy(),
+        &format!("/home/{}/.config/Throne", cfg.sentinel.user),
+        &cfg.throne.api_addr,
+    );
+    if std::fs::read_to_string(LINUX_HEADLESS_UNIT).ok().as_deref() != Some(desired.as_str()) {
+        write_root_file(Path::new(LINUX_HEADLESS_UNIT), &desired, 0o644)?;
+        run_systemctl(&["daemon-reload"])?;
+    }
     Ok(())
 }
 
@@ -393,10 +695,12 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
                 cfg_path.display()
             );
         }
+        let canon_throne = ensure_linux_throne_core_setuid(Path::new(&throne_bin))?;
+        check_linux_throne_shared_libs(&canon_throne)?;
         let data_dir = format!("/home/{}/.config/Throne", cfg.sentinel.user);
         let headless_unit = render_headless_unit(
             &cfg.sentinel.user,
-            &throne_bin,
+            &canon_throne.to_string_lossy(),
             &data_dir,
             &cfg.throne.api_addr,
         );
@@ -426,7 +730,7 @@ pub fn run_install(cfg: &SentinelConfig, with_headless: bool, yes: bool) -> Resu
             }
             let _ = client.shutdown();
         }
-        wait_for_throne_exit(12);
+        terminate_throne_linux(12);
 
         if let Err(e) = run_systemctl(&["enable", "--now", "throne-headless.service"]) {
             let _ = std::fs::remove_file(LINUX_HEADLESS_UNIT);
@@ -477,9 +781,15 @@ pub fn run_rollback(cfg: &SentinelConfig) -> Result<()> {
     );
     let _ = run_systemctl(&["disable", "--now", "throne-headless.service"]);
     let _ = run_systemctl(&["disable", "--now", "throne-sentineld.service"]);
+    let had_headless = Path::new(LINUX_HEADLESS_UNIT).exists()
+        || LinuxNftBackend::detect_native_guard() == Some(true);
     let _ = std::fs::remove_file(LINUX_HEADLESS_UNIT);
     let _ = std::fs::remove_file(LINUX_DAEMON_UNIT);
     let _ = run_systemctl(&["daemon-reload"]);
+    if had_headless {
+        println!("Terminating Throne to release its native flags owner guard or headless unit...");
+        let _ = terminate_throne_linux(10);
+    }
 
     let mut fw = LinuxNftBackend::new();
     let _ = fw.flush_all();
@@ -520,13 +830,33 @@ pub fn run_unlock_direct(
         let _ = send_control_request(&cfg.sentinel.control_socket, &ControlRequest::PauseDirect);
     }
     if let Ok(client) = ThroneClient::from_config(cfg) {
-        let _ = client.set_kill_switch(false);
-        let _ = client.set_tun(false);
+        let ks_ok = client.set_kill_switch(false).is_ok();
+        let tun_ok = client.set_tun(false).is_ok();
+        if ks_ok || tun_ok {
+            // Give ThroneCore a moment to remove `table inet sing-box` cleanly before flushing.
+            thread::sleep(Duration::from_millis(800));
+        }
     }
 
     let mut fw = LinuxNftBackend::new();
     let _ = fw.flush_all();
     let _ = fw.flush_native_guards();
+
+    if LinuxNftBackend::detect_native_guard() == Some(true)
+        || (LinuxNftBackend::has_sing_box_table() && throne_procs_alive())
+    {
+        // Stop the headless unit first so Restart=on-failure cannot respawn Throne 3s later.
+        let _ = run_systemctl(&["stop", "throne-headless.service"]);
+        let _ = terminate_throne_linux(8);
+        let _ = fw.flush_native_guards();
+        if LinuxNftBackend::detect_native_guard() == Some(true)
+            || (LinuxNftBackend::has_sing_box_table() && throne_procs_alive())
+        {
+            bail!(
+                "failed to clear native Throne nftables state (a Throne process is still holding a flags owner or sing-box table)"
+            );
+        }
+    }
 
     println!(
         "Unlocked to DIRECT internet (Throne kill_switch/TUN disarmed, table inet throne_sentinel removed)."
@@ -559,6 +889,7 @@ pub(crate) fn launch_gui_throne_linux(cfg: &SentinelConfig) -> Result<()> {
             "--user",
             "--no-block",
             &throne_bin,
+            "-appdata",
         ])
         .status()
         .map(|s| s.success())
@@ -572,7 +903,7 @@ pub(crate) fn launch_gui_throne_linux(cfg: &SentinelConfig) -> Result<()> {
         };
         let xdg_runtime = format!("/run/user/{uid}");
         let mut cmd = Command::new(runuser);
-        cmd.args(["-u", user, "--", &throne_bin])
+        cmd.args(["-u", user, "--", &throne_bin, "-appdata"])
             .env("XDG_RUNTIME_DIR", &xdg_runtime)
             .env(
                 "DBUS_SESSION_BUS_ADDRESS",
@@ -633,6 +964,11 @@ pub fn run_switch_mode(
         );
         let mut prev_profile_id: Option<i64> = None;
         let mut prev_tun = true;
+        let headless_was_active = Command::new(find_systemctl())
+            .args(["is-active", "--quiet", "throne-headless.service"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
         if let Ok(client) = ThroneClient::from_config(cfg) {
             if let Ok(st) = client.status() {
                 if st.state == "running" {
@@ -643,17 +979,28 @@ pub fn run_switch_mode(
             let _ = client.shutdown();
         }
         let _ = run_systemctl(&["disable", "--now", "throne-headless.service"]);
-        wait_for_throne_exit(15);
+        terminate_throne_linux(15);
+        let mut fw = LinuxNftBackend::new();
+        let _ = fw.flush_native_guards();
 
-        launch_gui_throne_linux(cfg)?;
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let throne_bin = resolve_linux_throne_bin(&cfg.throne.app_path);
+        if let Err(e) = ensure_linux_throne_core_setuid(Path::new(&throne_bin)) {
+            eprintln!("[mode] warning: ThroneCore setuid guard not applied: {e}");
+        }
+
+        if let Err(e) = launch_gui_throne_linux(cfg) {
+            if headless_was_active {
+                let _ = run_systemctl(&["enable", "--now", "throne-headless.service"]);
+            }
+            return Err(e);
+        }
+        let deadline = Instant::now() + Duration::from_secs(12);
         let mut gui_ready = false;
         while Instant::now() < deadline {
             thread::sleep(Duration::from_secs(1));
             if let Ok(client) = ThroneClient::from_config(cfg)
                 && let Ok(s) = client.status()
                 && !s.capabilities.headless
-                && s.core
             {
                 gui_ready = true;
                 break;
@@ -666,9 +1013,16 @@ pub fn run_switch_mode(
             println!(
                 "Switched to Throne GUI. throne-headless.service disabled until you switch back."
             );
+        } else if throne_procs_alive() {
+            println!(
+                "Switched to Throne desktop GUI (local API is off in GUI settings; connect VPN in the Throne window; fail-closed guard remains armed)."
+            );
         } else {
-            eprintln!(
-                "WARNING: throne-headless.service was stopped, but desktop Throne GUI API did not respond within 20s (launch Throne manually from your desktop session)."
+            if headless_was_active {
+                let _ = run_systemctl(&["enable", "--now", "throne-headless.service"]);
+            }
+            bail!(
+                "desktop Throne did not start and its API stayed silent for 12s; launch Throne from your desktop session or re-run `sudo throne-sentinel install --with-headless`"
             );
         }
     } else {
@@ -683,6 +1037,10 @@ pub fn run_switch_mode(
         );
         let mut prev_profile_id: Option<i64> = None;
         let mut prev_tun = true;
+        let canon_throne = ensure_linux_throne_core_setuid(Path::new(&resolve_linux_throne_bin(
+            &cfg.throne.app_path,
+        )))?;
+        ensure_headless_unit_up_to_date(cfg, &canon_throne)?;
         if let Ok(client) = ThroneClient::from_config(cfg) {
             if let Ok(st) = client.status() {
                 if st.state == "running" {
@@ -692,7 +1050,9 @@ pub fn run_switch_mode(
             }
             let _ = client.shutdown();
         }
-        wait_for_throne_exit(15);
+        terminate_throne_linux(15);
+        let mut fw = LinuxNftBackend::new();
+        let _ = fw.flush_native_guards();
 
         run_systemctl(&["enable", "--now", "throne-headless.service"])?;
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -754,7 +1114,7 @@ pub fn run_stop_daemons(
 
     let _ = run_systemctl(&["disable", "--now", "throne-headless.service"]);
     let _ = run_systemctl(&["disable", "--now", "throne-sentineld.service"]);
-    wait_for_throne_exit(12);
+    terminate_throne_linux(12);
 
     let mut fw = LinuxNftBackend::new();
     let _ = fw.flush_all();
@@ -800,6 +1160,14 @@ pub fn run_start_daemons(
         );
     }
 
+    // Fail fast on a user-owned or broken headless install before arming the firewall.
+    if Path::new(LINUX_HEADLESS_UNIT).exists() {
+        let canon_throne = ensure_linux_throne_core_setuid(Path::new(&resolve_linux_throne_bin(
+            &cfg.throne.app_path,
+        )))?;
+        ensure_headless_unit_up_to_date(cfg, &canon_throne)?;
+    }
+
     run_systemctl(&["enable", "--now", "throne-sentineld.service"])?;
 
     let sock_deadline = Instant::now() + Duration::from_secs(8);
@@ -814,7 +1182,7 @@ pub fn run_start_daemons(
         if let Ok(client) = ThroneClient::from_config(cfg) {
             let _ = client.shutdown();
         }
-        wait_for_throne_exit(12);
+        terminate_throne_linux(12);
         run_systemctl(&["enable", "--now", "throne-headless.service"])?;
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut ready = false;
@@ -831,6 +1199,22 @@ pub fn run_start_daemons(
         }
         if ready {
             ensure_throne_resumed(cfg, None, true, true);
+        } else {
+            let headless_active = Command::new(find_systemctl())
+                .args(["is-active", "--quiet", "throne-headless.service"])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !headless_active {
+                let _ = run_systemctl(&["disable", "--now", "throne-sentineld.service"]);
+                let _ = LinuxNftBackend::new().flush_all();
+                bail!(
+                    "throne-headless.service never became ready and is no longer active; stopped & disabled throne-sentineld.service and flushed nftables so you are not locked out (inspect `journalctl -u throne-headless`)"
+                );
+            }
+            println!(
+                "Started throne-headless.service (still warming up; check `throne-sentinel status`)."
+            );
         }
     }
 
@@ -875,7 +1259,7 @@ pub fn run_uninstall(
     }
 
     run_rollback(cfg)?;
-    wait_for_throne_exit(10);
+    terminate_throne_linux(10);
 
     let is_system_packaged = Path::new("/usr/bin/throne-sentinel").is_file();
     if !is_system_packaged {
@@ -949,7 +1333,8 @@ mod tests {
         assert!(unit.contains("After=throne-sentineld.service network-online.target"));
         assert!(unit.contains("User=alice"));
         assert!(unit.contains("Environment=HOME=/home/alice"));
-        assert!(unit.contains("AmbientCapabilities=CAP_NET_ADMIN"));
+        assert!(!unit.contains("AmbientCapabilities"));
+        assert!(!unit.contains("CapabilityBoundingSet"));
         assert!(unit.contains(
             "ExecStart=/opt/throne/Throne --headless --data-dir /home/alice/.config/Throne --api-listen 127.0.0.1:9095 --restart-mode exit"
         ));
@@ -978,5 +1363,52 @@ mod tests {
             resolve_linux_throne_bin("/opt/Throne/"),
             "/opt/Throne/Throne"
         );
+    }
+
+    #[test]
+    fn validates_root_owned_dir_mode() {
+        assert!(validate_root_owned_dir_mode(0, 0o755).is_ok());
+        assert!(validate_root_owned_dir_mode(0, 0o750).is_ok());
+        assert!(validate_root_owned_dir_mode(1000, 0o755).is_err());
+        assert!(validate_root_owned_dir_mode(0, 0o775).is_err());
+        assert!(validate_root_owned_dir_mode(0, 0o757).is_err());
+    }
+
+    #[test]
+    fn validates_root_owned_file_mode() {
+        assert!(validate_root_owned_file_mode(0, 0o755).is_ok());
+        assert!(validate_root_owned_file_mode(0, 0o750).is_ok());
+        assert!(validate_root_owned_file_mode(1000, 0o755).is_err());
+        assert!(validate_root_owned_file_mode(0, 0o775).is_err());
+        assert!(validate_root_owned_file_mode(0, 0o757).is_err());
+    }
+
+    #[test]
+    fn parses_proc_exe_matches_throne() {
+        assert!(parse_proc_exe_matches_throne("/opt/Throne/Throne"));
+        assert!(parse_proc_exe_matches_throne("/opt/Throne/ThroneCore"));
+        assert!(parse_proc_exe_matches_throne(
+            "/opt/Throne/ThroneCore (deleted)"
+        ));
+        assert!(!parse_proc_exe_matches_throne("/opt/Throne/Throne-extra"));
+        assert!(!parse_proc_exe_matches_throne("/usr/bin/throne-sentineld"));
+    }
+
+    #[test]
+    fn validates_regular_single_link_file() {
+        assert!(validate_regular_single_link_file(true, false, 1).is_ok());
+        assert!(validate_regular_single_link_file(true, true, 1).is_err());
+        assert!(validate_regular_single_link_file(false, false, 1).is_err());
+        assert!(validate_regular_single_link_file(true, false, 2).is_err());
+    }
+
+    #[test]
+    fn parses_ldd_missing_libs() {
+        let out = "\tlinux-vdso.so.1 (0x00007fff)\n\tlibOpenGL.so.0 => not found\n\tlibQt5Core.so.5 => /lib/x86_64-linux-gnu/libQt5Core.so.5 (0x00007f)\n\tlibEGL.so.1 => not found\n";
+        assert_eq!(
+            parse_ldd_missing_libs(out),
+            vec!["libOpenGL.so.0".to_string(), "libEGL.so.1".to_string()]
+        );
+        assert!(parse_ldd_missing_libs("statically linked\n").is_empty());
     }
 }

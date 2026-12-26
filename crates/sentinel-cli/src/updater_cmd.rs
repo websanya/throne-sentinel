@@ -903,6 +903,102 @@ fn restart_linux_systemd(unit: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn harden_linux_throne_dir_ownership(dir: &Path) -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, chown};
+
+    let meta =
+        std::fs::symlink_metadata(dir).with_context(|| format!("lstat {}", dir.display()))?;
+    if !meta.is_dir() {
+        bail!("{} is not a directory", dir.display());
+    }
+
+    chown(dir, Some(0), Some(0)).with_context(|| format!("chown root:root {}", dir.display()))?;
+    // F13: unconditional chmod after chown; mask setuid/setgid/group-write/other-write.
+    let mode = meta.permissions().mode();
+    let secure_mode = (mode & !0o6022) & 0o0777;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(secure_mode))
+        .with_context(|| format!("chmod {}", dir.display()))?;
+
+    let entries = std::fs::read_dir(dir).with_context(|| format!("read_dir {}", dir.display()))?;
+    for entry in entries {
+        let path = entry
+            .with_context(|| format!("read_dir entry under {}", dir.display()))?
+            .path();
+        let entry_meta = std::fs::symlink_metadata(&path)
+            .with_context(|| format!("lstat {}", path.display()))?;
+        let file_type = entry_meta.file_type();
+        if file_type.is_symlink() {
+            // Never follow symlinks on chown/chmod: a planted link must not escape the tree.
+            continue;
+        }
+        if file_type.is_dir() {
+            harden_linux_throne_dir_ownership(&path)?;
+        } else if file_type.is_file() {
+            chown(&path, Some(0), Some(0))
+                .with_context(|| format!("chown root:root {}", path.display()))?;
+            // F13: unconditional chmod after chown; mask setuid/setgid/group-write/other-write.
+            let file_mode = entry_meta.permissions().mode();
+            let secure_file_mode = (file_mode & !0o6022) & 0o0777;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(secure_file_mode))
+                .with_context(|| format!("chmod {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Renames the portable config directory from the backup tree into the new install
+/// in one atomic step. Returns true only when migration succeeded (or was not
+/// needed), so the caller may drop the backup directory.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn migrate_portable_config_dir(backup_dir: &Path, target_dir: &Path) -> bool {
+    let old_cfg = backup_dir.join("config");
+    let new_cfg = target_dir.join("config");
+    match std::fs::symlink_metadata(&old_cfg) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            eprintln!(
+                "[updater] warning: could not stat {} ({e}); keeping {}",
+                old_cfg.display(),
+                backup_dir.display()
+            );
+            false
+        }
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            eprintln!(
+                "[updater] warning: portable config {} is a symlink or non-directory; \
+                 refusing migration and keeping {}",
+                old_cfg.display(),
+                backup_dir.display()
+            );
+            false
+        }
+        Ok(_) => {
+            if std::fs::symlink_metadata(&new_cfg).is_ok() {
+                eprintln!(
+                    "[updater] warning: both {} and {} exist; keeping backup {}",
+                    old_cfg.display(),
+                    new_cfg.display(),
+                    backup_dir.display()
+                );
+                false
+            } else {
+                match std::fs::rename(&old_cfg, &new_cfg) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        eprintln!(
+                            "[updater] warning: could not migrate portable config ({e}); keeping {}",
+                            backup_dir.display()
+                        );
+                        false
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn upgrade_throne_linux(
     cfg: &SentinelConfig,
     archive_path: &Path,
@@ -949,6 +1045,18 @@ fn upgrade_throne_linux(
     let backup_dir = PathBuf::from(format!("{}.prev", cfg.throne.app_path));
     let headless_active = is_linux_systemd_active("throne-headless.service");
 
+    // F14: validate the existing install chain before stopping throne-headless or shutting
+    // the client down, so a user-owned install fails fast without dropping VPN.
+    if is_root() {
+        let validate_target = if target_dir.exists() {
+            target_dir.as_path()
+        } else {
+            target_dir.parent().unwrap_or(target_dir.as_path())
+        };
+        crate::install_linux::validate_linux_throne_parent_chain(validate_target)
+            .with_context(|| format!("validate install chain for {}", target_dir.display()))?;
+    }
+
     let mut was_running = false;
     let mut prev_profile_id: Option<i64> = None;
     let mut prev_tun = true;
@@ -964,7 +1072,7 @@ fn upgrade_throne_linux(
     if headless_active {
         let _ = stop_linux_systemd("throne-headless.service");
     }
-    crate::install_linux::wait_for_throne_exit(12);
+    crate::install_linux::terminate_throne_linux(12);
 
     if backup_dir.exists() {
         std::fs::remove_dir_all(&backup_dir)
@@ -998,6 +1106,35 @@ fn upgrade_throne_linux(
             "failed to move staged Throne directory into {}",
             target_dir.display()
         );
+    }
+    // Root-installed trees must stay root:root with group/other write bits stripped,
+    // and ThroneCore must keep its setuid bit, or the daemon/GUI breaks after swap.
+    if is_root() {
+        let canon_throne = match harden_linux_throne_dir_ownership(&target_dir).and_then(|_| {
+            crate::install_linux::ensure_linux_throne_core_setuid(&target_dir.join("Throne"))
+        }) {
+            Ok(canon_throne) => canon_throne,
+            Err(e) => {
+                let e = e.context("post-swap Throne directory hardening");
+                eprintln!("[updater] post-swap hardening failed ({e:#}); rolling back...");
+                let _ = std::fs::remove_dir_all(&target_dir);
+                let _ = std::fs::rename(&backup_dir, &target_dir);
+                if headless_active {
+                    let _ = restart_linux_systemd("throne-headless.service");
+                } else {
+                    let _ = crate::install_linux::launch_gui_throne_linux(cfg);
+                }
+                return Err(e);
+            }
+        };
+        // B4: keep the headless unit in sync with the canonical core path; a refresh
+        // failure is a warning, never a rollback trigger.
+        if Path::new(crate::install_linux::LINUX_HEADLESS_UNIT).exists()
+            && let Err(e) =
+                crate::install_linux::ensure_headless_unit_up_to_date(cfg, &canon_throne)
+        {
+            eprintln!("[updater] warning: could not refresh headless unit ({e:#})");
+        }
     }
 
     println!("Starting upgraded Throne ({expected_version})...");
@@ -1100,12 +1237,27 @@ fn upgrade_throne_linux(
                     println!("Egress check skipped (network offline)");
                 }
             }
+            // F2: preserve a portable config tree across the update; only drop backup once
+            // migration succeeds.
+            if migrate_portable_config_dir(&backup_dir, &target_dir) {
+                let _ = std::fs::remove_dir_all(&backup_dir);
+            }
             Ok(())
         }
         None => {
             eprintln!(
                 "ERROR: Upgraded Throne failed compatibility contract ({last_failure}). Rolling back!"
             );
+            // F8: quiesce Throne and flush stale native guards before restoring backup.
+            {
+                use sentinel_fw::FirewallBackend;
+                if headless_active {
+                    let _ = stop_linux_systemd("throne-headless.service");
+                }
+                let _ = crate::install_linux::terminate_throne_linux(10);
+                let mut fw = sentinel_fw::linux_nft::LinuxNftBackend::new();
+                let _ = fw.flush_native_guards();
+            }
             let _ = std::fs::remove_dir_all(&target_dir);
             let _ = std::fs::rename(&backup_dir, &target_dir);
             if headless_active {
@@ -1125,6 +1277,64 @@ fn rollback_swapped_binaries(swapped: &[(PathBuf, PathBuf)]) {
             let _ = std::fs::rename(bak, dest);
         }
     }
+}
+
+/// Matches `/proc/<pid>/exe` readlink targets against the tray binary name.
+/// Never match on `/proc/<pid>/comm`: Linux TASK_COMM_LEN truncates to 15 chars.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn parse_proc_exe_matches_tray(raw_target: &str) -> bool {
+    let cleaned = raw_target.strip_suffix(" (deleted)").unwrap_or(raw_target);
+    matches!(
+        Path::new(cleaned).file_name().and_then(|n| n.to_str()),
+        Some("throne-sentinel-tray" | "throne-sentinel-tray.prev")
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn find_running_linux_tray_pids(target_uid: u32) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut pids: Vec<u32> = Vec::new();
+    for entry in entries.flatten() {
+        let pid_str = entry.file_name().to_string_lossy().to_string();
+        if pid_str.is_empty() || !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let proc_dir = entry.path();
+        if std::fs::metadata(&proc_dir)
+            .map(|m| m.uid() != target_uid)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let Ok(target) = std::fs::read_link(proc_dir.join("exe")) else {
+            continue;
+        };
+        if parse_proc_exe_matches_tray(&target.to_string_lossy())
+            && let Ok(pid) = pid_str.parse::<u32>()
+        {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+#[cfg(target_os = "linux")]
+fn lookup_user_uid_linux(user: &str) -> Option<String> {
+    if !is_safe_username(user) {
+        return None;
+    }
+    Command::new("id")
+        .args(["-u", user])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub fn run_self_update(
@@ -1413,6 +1623,72 @@ fn finish_self_update_unix(
                 bail!("self-update rolled back because throne-sentineld failed health check");
             }
         }
+
+        // F16: only purge .prev backups when root or sentineld is inactive.
+        if is_root() || !is_linux_systemd_active("throne-sentineld.service") {
+            for (_, bak) in &swapped {
+                let _ = std::fs::remove_file(bak);
+            }
+        }
+
+        // Auto-relaunch any running tray owned by cfg.sentinel.user.
+        if is_root()
+            && is_safe_username(&cfg.sentinel.user)
+            && let Some(uid) = lookup_user_uid_linux(&cfg.sentinel.user)
+            && let Ok(uid_num) = uid.parse::<u32>()
+        {
+            let tray_pids = find_running_linux_tray_pids(uid_num);
+            if !tray_pids.is_empty() {
+                let tray_bin = swapped
+                    .iter()
+                    .find(|(dest, _)| {
+                        dest.file_name().and_then(|n| n.to_str()) == Some("throne-sentinel-tray")
+                    })
+                    .map(|(dest, _)| dest.clone())
+                    .or_else(|| {
+                        target_dirs
+                            .iter()
+                            .map(|d| d.join("throne-sentinel-tray"))
+                            .find(|p| p.is_file())
+                    });
+                if let Some(tray_bin) = tray_bin {
+                    let tray_bin_str = tray_bin.to_string_lossy().to_string();
+                    let pid_list = tray_pids
+                        .iter()
+                        .map(|p| p.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let script = "(
+sleep 1
+for pid in $4; do kill -TERM \"$pid\" 2>/dev/null || true; done
+sleep 0.3
+launched=0
+if command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --machine \"$1@.host\" --user --no-block \"$3\" && launched=1
+fi
+if [ \"$launched\" -eq 0 ]; then
+    runuser -u \"$1\" -- env XDG_RUNTIME_DIR=\"/run/user/$2\" DBUS_SESSION_BUS_ADDRESS=\"unix:path=/run/user/$2/bus\" DISPLAY=\":0\" WAYLAND_DISPLAY=\"wayland-0\" \"$3\"
+fi
+) >/dev/null 2>&1 </dev/null &
+";
+                    use std::process::Stdio;
+                    let _ = Command::new("/bin/sh")
+                        .args([
+                            "-c",
+                            script,
+                            "_",
+                            &cfg.sentinel.user,
+                            &uid,
+                            &tray_bin_str,
+                            &pid_list,
+                        ])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                }
+            }
+        }
     }
 
     println!("Updated throne-sentinel to v{}.", latest_version);
@@ -1467,6 +1743,30 @@ mod tests {
                 Some("winget upgrade websanya.ThroneSentinel")
             );
         }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn parse_proc_exe_matches_tray_handles_deleted_suffix() {
+        assert!(parse_proc_exe_matches_tray(
+            "/usr/local/lib/throne-sentinel/bin/throne-sentinel-tray"
+        ));
+        assert!(parse_proc_exe_matches_tray(
+            "/usr/local/lib/throne-sentinel/bin/throne-sentinel-tray (deleted)"
+        ));
+        assert!(parse_proc_exe_matches_tray(
+            "/usr/local/lib/throne-sentinel/bin/throne-sentinel-tray.prev (deleted)"
+        ));
+        assert!(!parse_proc_exe_matches_tray(
+            "/usr/local/lib/throne-sentinel/bin/throne-sentinel"
+        ));
+        assert!(!parse_proc_exe_matches_tray(
+            "/usr/local/lib/throne-sentinel/bin/throne-sentineld"
+        ));
+        assert!(!parse_proc_exe_matches_tray(
+            "/usr/local/lib/throne-sentinel/bin/throne-sentinel (deleted)"
+        ));
+        assert!(!parse_proc_exe_matches_tray("/tmp/other"));
     }
 
     #[test]
@@ -1602,5 +1902,64 @@ mod tests {
             classify_egress_routing(None, false, false, false, false),
             EgressRouting::BlockedOrUnknown
         );
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn migrate_portable_config_dir_renames_atomically_and_keeps_backup_on_conflict_or_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backup_dir = tmp.path().join("backup");
+        let target_dir = tmp.path().join("target");
+
+        // (a) absent old config: migration is a no-op success, backup may be dropped.
+        std::fs::create_dir_all(&target_dir).unwrap();
+        assert!(migrate_portable_config_dir(&backup_dir, &target_dir));
+
+        // (b) real directory: renamed atomically into the target tree, files intact.
+        let old_cfg = backup_dir.join("config");
+        let new_cfg = target_dir.join("config");
+        let nested = old_cfg.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(old_cfg.join("top.conf"), b"top\n").unwrap();
+        std::fs::write(nested.join("deep.conf"), b"deep\n").unwrap();
+        assert!(migrate_portable_config_dir(&backup_dir, &target_dir));
+        assert_eq!(std::fs::read(new_cfg.join("top.conf")).unwrap(), b"top\n");
+        assert_eq!(
+            std::fs::read(new_cfg.join("nested").join("deep.conf")).unwrap(),
+            b"deep\n"
+        );
+        assert!(!old_cfg.exists());
+
+        // (c) both old and new config exist: conflict keeps the backup intact.
+        let backup2 = tmp.path().join("backup2");
+        let target2 = tmp.path().join("target2");
+        let old_cfg2 = backup2.join("config");
+        std::fs::create_dir_all(&old_cfg2).unwrap();
+        std::fs::write(old_cfg2.join("keep.conf"), b"keep\n").unwrap();
+        std::fs::create_dir_all(target2.join("config")).unwrap();
+        assert!(!migrate_portable_config_dir(&backup2, &target2));
+        assert!(old_cfg2.join("keep.conf").exists());
+
+        // (d) symlinked old config: refused, symlink target untouched.
+        #[cfg(unix)]
+        {
+            let backup3 = tmp.path().join("backup3");
+            let target3 = tmp.path().join("target3");
+            std::fs::create_dir_all(&backup3).unwrap();
+            std::fs::create_dir_all(&target3).unwrap();
+            let outside = tmp.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            let link = backup3.join("config");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(!migrate_portable_config_dir(&backup3, &target3));
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(outside.is_dir());
+            assert!(!target3.join("config").exists());
+        }
     }
 }
