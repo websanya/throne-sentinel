@@ -231,10 +231,43 @@ pub(crate) fn wait_for_pipe(cfg: &SentinelConfig) -> Result<()> {
     bail!("Sentinel control pipe did not respond")
 }
 
+fn is_throne_core_image(image: &Path) -> bool {
+    if let Some(parent) = image.parent() {
+        if parent.join("Throne.exe").is_file() {
+            return true;
+        }
+        if parent
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("core"))
+            && parent
+                .parent()
+                .is_some_and(|grand| grand.join("Throne.exe").is_file())
+        {
+            return true;
+        }
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        let prefix = PathBuf::from(program_files)
+            .join("Throne Core")
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let text = image.to_string_lossy().to_ascii_lowercase();
+        if let Some(rest) = text.strip_prefix(&prefix)
+            && (rest.is_empty() || rest.starts_with('\\'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn wait_for_throne_exit(timeout_secs: u64) -> Result<()> {
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     loop {
-        // SAFETY: The snapshot is closed after enumeration; PROCESSENTRY32W has the required size.
+        // SAFETY: The snapshot and process handles are closed after use; output buffers are sized.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
         let running = unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -264,6 +297,25 @@ pub(crate) fn wait_for_throne_exit(timeout_secs: u64) -> Result<()> {
                 {
                     found = true;
                     break;
+                }
+                if name.eq_ignore_ascii_case("Core.exe") {
+                    let process =
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+                    if !process.is_null() {
+                        let mut buffer = vec![0u16; 32768];
+                        let mut size = buffer.len() as u32;
+                        let is_throne_core =
+                            QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size)
+                                != 0
+                                && is_throne_core_image(&PathBuf::from(String::from_utf16_lossy(
+                                    &buffer[..size as usize],
+                                )));
+                        CloseHandle(process);
+                        if is_throne_core {
+                            found = true;
+                            break;
+                        }
+                    }
                 }
                 present = Process32NextW(snapshot, &mut entry) != 0;
                 if !present {
@@ -560,10 +612,12 @@ fn is_allowed_runtime_subdir(name: &str) -> bool {
 fn is_valid_throne_source_dir(dir: &Path) -> bool {
     dir.join("Throne.exe").is_file()
         && (dir.join("ThroneCore.exe").is_file()
-            || dir.join("core").join("ThroneCore.exe").is_file())
+            || dir.join("core").join("ThroneCore.exe").is_file()
+            || dir.join("Core.exe").is_file()
+            || dir.join("core").join("Core.exe").is_file())
 }
 
-fn find_user_throne_dir(user: &str) -> Option<PathBuf> {
+pub(crate) fn find_user_throne_dir(user: &str) -> Option<PathBuf> {
     if !sentinel_core::config::is_safe_username(user) || user.eq_ignore_ascii_case("SYSTEM") {
         return None;
     }
@@ -942,7 +996,7 @@ fn ensure_protected_headless_runtime(
     };
     if !is_valid_throne_source_dir(&src_dir) {
         bail!(
-            "refusing to stage incomplete or non-Throne directory {} (expected Throne.exe and ThroneCore.exe)",
+            "refusing to stage incomplete or non-Throne directory {} (expected Throne.exe and ThroneCore.exe or Core.exe at the root or under core/)",
             src_dir.display()
         );
     }
@@ -1326,20 +1380,125 @@ pub(crate) fn launch_gui(cfg: &SentinelConfig) -> Result<()> {
             .map(|dir| dir.join("Throne.exe"))
             .unwrap_or(exe)
     };
-    launch_desktop_process(&target)
+    launch_desktop_process(&target, Some(&cfg.sentinel.user))
 }
 
-pub(crate) fn launch_desktop_process(exe: &Path) -> Result<()> {
+fn find_active_explorer_pid(expected_user: Option<&str>) -> Result<u32> {
+    use std::collections::BTreeMap;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenSessionId};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    struct Handle(windows_sys::Win32::Foundation::HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: Each handle is valid, owned and closed exactly once.
+            // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let expected = format!(
+        r"{}\explorer.exe",
+        system_root.trim_end_matches(['\\', '/'])
+    )
+    .to_ascii_lowercase();
+    let mut groups: BTreeMap<(u32, Vec<u8>), Vec<u32>> = BTreeMap::new();
+    // SAFETY: Snapshot, process, and token handles are closed once; output buffers are sized.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error()).context("snapshot processes for explorer");
+        }
+        let snapshot = Handle(snapshot);
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut present = Process32FirstW(snapshot.0, &mut entry) != 0;
+        while present {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.eq_ignore_ascii_case("explorer.exe") {
+                let proc_handle =
+                    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+                if !proc_handle.is_null() {
+                    let proc_handle = Handle(proc_handle);
+                    let mut buffer = vec![0u16; 32768];
+                    let mut size = buffer.len() as u32;
+                    let image_ok = QueryFullProcessImageNameW(
+                        proc_handle.0,
+                        0,
+                        buffer.as_mut_ptr(),
+                        &mut size,
+                    ) != 0;
+                    if image_ok {
+                        let image = String::from_utf16_lossy(&buffer[..size as usize]);
+                        let normalized = image
+                            .strip_prefix(r"\\?\")
+                            .unwrap_or(&image)
+                            .to_ascii_lowercase();
+                        if normalized == expected {
+                            let mut token = std::ptr::null_mut();
+                            if OpenProcessToken(proc_handle.0, TOKEN_QUERY, &mut token) != 0 {
+                                let token = Handle(token);
+                                let mut session_id = 0u32;
+                                let mut ret_len = 0u32;
+                                if GetTokenInformation(
+                                    token.0,
+                                    TokenSessionId,
+                                    (&mut session_id as *mut u32).cast(),
+                                    std::mem::size_of::<u32>() as u32,
+                                    &mut ret_len,
+                                ) != 0
+                                    && session_id != 0
+                                    && let Ok((account, _, sid_bytes, is_service)) =
+                                        token_user_account(token.0)
+                                    && !is_service
+                                    && expected_user
+                                        .is_none_or(|user| account.eq_ignore_ascii_case(user))
+                                {
+                                    groups
+                                        .entry((session_id, sid_bytes))
+                                        .or_default()
+                                        .push(entry.th32ProcessID);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            present = Process32NextW(snapshot.0, &mut entry) != 0;
+        }
+    }
+    match groups.len() {
+        0 => bail!("desktop shell is unavailable; launch Throne from the desktop session"),
+        1 => Ok(groups.into_values().next().unwrap()[0]),
+        _ => bail!(
+            "multiple active desktop shells detected; launch Throne from the target desktop session"
+        ),
+    }
+}
+
+pub(crate) fn launch_desktop_process(exe: &Path, expected_user: Option<&str>) -> Result<()> {
     use windows_sys::Win32::Security::{
-        DuplicateTokenEx, SecurityImpersonation, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+        AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        SE_PRIVILEGE_ENABLED, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES,
+        TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_PRIVILEGES,
         TOKEN_QUERY, TokenPrimary,
     };
     use windows_sys::Win32::System::Environment::{
         CreateEnvironmentBlock, DestroyEnvironmentBlock,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_UNICODE_ENVIRONMENT, CreateProcessWithTokenW, OpenProcess, OpenProcessToken,
-        PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+        CREATE_UNICODE_ENVIRONMENT, CreateProcessWithTokenW, GetCurrentProcess, OpenProcess,
+        OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
     struct Handle(windows_sys::Win32::Foundation::HANDLE);
@@ -1356,17 +1515,20 @@ pub(crate) fn launch_desktop_process(exe: &Path) -> Result<()> {
     let exe_w = wide(&exe.to_string_lossy());
     let mut command = wide(&crate::daemon_ipc::quote_win32_arg(&exe.to_string_lossy()));
     let desktop = wide(r"winsta0\default");
+    let cwd_w: Option<Vec<u16>> = exe.parent().map(|parent| wide(&parent.to_string_lossy()));
     // SAFETY: All handles and output buffers are checked and closed; environment is freed after process creation.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     unsafe {
         let shell = GetShellWindow();
-        if shell.is_null() {
-            bail!("desktop shell is unavailable; launch Throne from the desktop session");
-        }
-        let mut pid = 0;
-        if GetWindowThreadProcessId(shell, &mut pid) == 0 {
-            return Err(std::io::Error::last_os_error()).context("identify desktop shell");
-        }
+        let pid = if shell.is_null() {
+            find_active_explorer_pid(expected_user)?
+        } else {
+            let mut pid = 0;
+            if GetWindowThreadProcessId(shell, &mut pid) == 0 {
+                return Err(std::io::Error::last_os_error()).context("identify desktop shell");
+            }
+            pid
+        };
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return Err(std::io::Error::last_os_error()).context("open desktop shell");
@@ -1377,10 +1539,46 @@ pub(crate) fn launch_desktop_process(exe: &Path) -> Result<()> {
             return Err(std::io::Error::last_os_error()).context("open desktop user token");
         }
         let token = Handle(token);
+        let mut current = std::ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+            &mut current,
+        ) != 0
+        {
+            let current = Handle(current);
+            for name in ["SeIncreaseQuotaPrivilege", "SeImpersonatePrivilege"] {
+                let name_w = wide(name);
+                let mut privileges = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    Privileges: [LUID_AND_ATTRIBUTES::default()],
+                };
+                if LookupPrivilegeValueW(
+                    std::ptr::null(),
+                    name_w.as_ptr(),
+                    &mut privileges.Privileges[0].Luid,
+                ) != 0
+                {
+                    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+                    AdjustTokenPrivileges(
+                        current.0,
+                        0,
+                        &privileges,
+                        0,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    );
+                }
+            }
+        }
         let mut primary = std::ptr::null_mut();
         if DuplicateTokenEx(
             token.0,
-            TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY,
+            TOKEN_ASSIGN_PRIMARY
+                | TOKEN_DUPLICATE
+                | TOKEN_QUERY
+                | TOKEN_ADJUST_DEFAULT
+                | TOKEN_ADJUST_SESSIONID,
             std::ptr::null(),
             SecurityImpersonation,
             TokenPrimary,
@@ -1407,7 +1605,7 @@ pub(crate) fn launch_desktop_process(exe: &Path) -> Result<()> {
             command.as_mut_ptr(),
             CREATE_UNICODE_ENVIRONMENT,
             environment,
-            std::ptr::null(),
+            cwd_w.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
             &startup,
             &mut child,
         );
@@ -1422,8 +1620,11 @@ pub(crate) fn launch_desktop_process(exe: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn wait_for_api(cfg: &SentinelConfig) -> Result<sentinel_api::ThroneStatus> {
-    let deadline = Instant::now() + Duration::from_secs(25);
+pub(crate) fn wait_for_api_within(
+    cfg: &SentinelConfig,
+    timeout: Duration,
+) -> Result<sentinel_api::ThroneStatus> {
+    let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(status) = ThroneClient::from_config(cfg).and_then(|client| client.status()) {
             return Ok(status);
@@ -1431,6 +1632,10 @@ pub(crate) fn wait_for_api(cfg: &SentinelConfig) -> Result<sentinel_api::ThroneS
         std::thread::sleep(Duration::from_secs(1));
     }
     bail!("Throne API did not become ready")
+}
+
+pub(crate) fn wait_for_api(cfg: &SentinelConfig) -> Result<sentinel_api::ThroneStatus> {
+    wait_for_api_within(cfg, Duration::from_secs(25))
 }
 
 fn elevate(
@@ -1533,8 +1738,25 @@ pub fn run_stop_daemons(
     if !headless_running && let Ok(client) = ThroneClient::from_config(cfg) {
         let _ = client.shutdown();
     }
-    wait_for_throne_exit(15)?;
-    flush_firewall()
+    let wait_res = wait_for_throne_exit(15);
+    flush_firewall()?;
+    if wait_res.is_ok() {
+        let status_path = Path::new(&cfg.sentinel.status_file);
+        let trusted_parent = status_path.parent().is_some_and(|parent| {
+            let Ok(_guard) = sentinel_core::windows_trust::validate_directory_path(parent) else {
+                return false;
+            };
+            std::fs::canonicalize(parent).ok().is_some_and(|canonical| {
+                std::fs::canonicalize(Path::new(DATA_DIR))
+                    .ok()
+                    .is_some_and(|data| canonical == data)
+            })
+        });
+        if trusted_parent {
+            let _ = std::fs::remove_file(status_path);
+        }
+    }
+    wait_res
 }
 
 pub fn run_start_daemons(
@@ -1561,21 +1783,48 @@ pub fn run_start_daemons(
     Ok(())
 }
 
+fn retry_throne_api_409<T>(deadline: Instant, mut call: impl FnMut() -> Result<T>) -> Result<T> {
+    loop {
+        match call() {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if format!("{error:#}").contains("Throne API 409") && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn resume_profile(cfg: &SentinelConfig, previous: &sentinel_api::ThroneStatus) -> Result<()> {
     if previous.state != "running" {
         return Ok(());
     }
     let client = ThroneClient::from_config(cfg)?;
-    if previous.kill_switch == "armed" {
-        client.set_kill_switch(true)?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut status = client.status()?;
+    while matches!(status.state.as_str(), "starting" | "stopping") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+        status = client.status()?;
     }
-    if let Some(profile) = &previous.profile {
-        client.connect_profile(profile.id, false)?;
-    } else {
-        client.connect_last(false)?;
+    let same_profile = previous
+        .profile
+        .as_ref()
+        .is_none_or(|want| status.profile.as_ref().is_some_and(|cur| cur.id == want.id));
+    let already_running = status.core && status.state == "running" && same_profile;
+    if previous.kill_switch == "armed" {
+        retry_throne_api_409(deadline, || client.set_kill_switch(true))?;
+    }
+    if !already_running {
+        if let Some(profile) = &previous.profile {
+            retry_throne_api_409(deadline, || client.connect_profile(profile.id, false))?;
+        } else {
+            retry_throne_api_409(deadline, || client.connect_last(false))?;
+        }
     }
     if previous.tun {
-        client.set_tun(true)?;
+        retry_throne_api_409(deadline, || client.set_tun(true))?;
     }
     Ok(())
 }
@@ -1601,15 +1850,83 @@ pub fn run_switch_mode(
     {
         return Ok(());
     }
+    let mut api_ready = true;
+    let mut gui_offline_notice = false;
     if target == "gui" {
-        if service_running("ThroneHeadless")?.is_some() {
-            set_service_start("ThroneHeadless", false)?;
-            stop_service("ThroneHeadless")?;
+        let headless_snapshot = snapshot_service("ThroneHeadless")?;
+        let headless_was_running = service_running("ThroneHeadless")? == Some(true);
+        let gui_res = (|| -> Result<bool> {
+            if headless_snapshot.is_some() {
+                set_service_start("ThroneHeadless", false)?;
+                stop_service("ThroneHeadless")?;
+            }
+            wait_for_throne_exit(15)?;
+            allow_user_data_access(cfg)?;
+            launch_gui(cfg).context("launch Throne GUI")?;
+            let deadline = Instant::now() + Duration::from_secs(12);
+            let mut alive = false;
+            let mut api_ok = false;
+            let mut exit_misses = 0u32;
+            while Instant::now() < deadline && !api_ok {
+                if let Ok(status) =
+                    ThroneClient::from_config(cfg).and_then(|client| client.status())
+                    && !status.capabilities.headless
+                {
+                    api_ok = true;
+                    break;
+                }
+                if wait_for_throne_exit(0).is_ok() {
+                    if alive {
+                        exit_misses += 1;
+                        if exit_misses >= 2 {
+                            bail!("Throne GUI exited immediately after launch");
+                        }
+                    }
+                } else {
+                    alive = true;
+                    exit_misses = 0;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            if !api_ok && !alive {
+                bail!("Throne GUI exited immediately after launch");
+            }
+            Ok(api_ok)
+        })();
+        match gui_res {
+            Ok(api_ok) => {
+                api_ready = api_ok;
+                if !api_ok {
+                    gui_offline_notice = true;
+                    let notice = "Switched to Throne desktop GUI (local API is off in GUI settings; connect VPN in the Throne window; fail-closed guard remains armed).";
+                    crate::daemon_ipc::record_uac_notice(notice);
+                    println!("{notice}");
+                }
+            }
+            Err(err) => {
+                let mut restore_notes = Vec::new();
+                if let Some(snap) = &headless_snapshot
+                    && let Err(restore_err) = restore_service("ThroneHeadless", snap)
+                {
+                    restore_notes.push(format!("restore ThroneHeadless config: {restore_err:#}"));
+                }
+                if headless_was_running {
+                    if let Err(start_err) = start_service("ThroneHeadless") {
+                        restore_notes.push(format!("restart ThroneHeadless: {start_err:#}"));
+                    } else if let Err(api_err) = wait_for_api(cfg) {
+                        restore_notes.push(format!("wait for restored Throne API: {api_err:#}"));
+                    } else if let Some(prev) = &previous
+                        && let Err(resume_err) = resume_profile(cfg, prev)
+                    {
+                        restore_notes.push(format!("resume previous VPN profile: {resume_err:#}"));
+                    }
+                }
+                if restore_notes.is_empty() {
+                    return Err(err);
+                }
+                bail!("{err:#}; restore warnings: {}", restore_notes.join("; "));
+            }
         }
-        wait_for_throne_exit(15)?;
-        allow_user_data_access(cfg)?;
-        launch_gui(cfg)?;
-        let _status = wait_for_api(cfg)?;
     } else {
         if !throne_exe(cfg).is_file() {
             bail!(
@@ -1656,8 +1973,18 @@ pub fn run_switch_mode(
             return Err(err);
         }
     }
-    if let Some(previous) = &previous {
+    if api_ready && let Some(previous) = &previous {
         resume_profile(cfg, previous)?;
+    }
+    if !gui_offline_notice {
+        println!(
+            "Switched to Throne {}.",
+            if target == "gui" {
+                "desktop GUI"
+            } else {
+                "headless service"
+            }
+        );
     }
     Ok(())
 }
@@ -2253,8 +2580,14 @@ pub fn run_install(
             if !status.capabilities.headless {
                 bail!("Throne API is not headless");
             }
-            if let Some(previous) = &previous {
-                resume_profile(cfg, previous)?;
+            if let Some(previous) = &previous
+                && let Err(err) = resume_profile(cfg, previous)
+            {
+                let msg = format!(
+                    "Warning: services installed and guard armed, but could not resume previous VPN profile: {err:#}"
+                );
+                crate::daemon_ipc::record_uac_notice(&msg);
+                eprintln!("{msg}");
             }
             Ok(())
         })()
@@ -2265,6 +2598,18 @@ pub fn run_install(
         staged.armed = false;
     }
     rollback.committed = true;
+    for backup in rollback
+        .swapped
+        .iter()
+        .rev()
+        .filter_map(|(_, backup)| backup.as_ref())
+    {
+        if let Err(error) = std::fs::remove_file(backup)
+            && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+        {
+            let _ = delete_after_reboot(backup);
+        }
+    }
     Ok(())
 }
 
@@ -2486,7 +2831,7 @@ fn allow_user_data_access(cfg: &SentinelConfig) -> Result<()> {
     Ok(())
 }
 
-fn delete_after_reboot(path: &Path) -> Result<()> {
+pub(crate) fn delete_after_reboot(path: &Path) -> Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     let path_w = wide(&path.to_string_lossy());
     // SAFETY: The path is null-terminated; a null destination requests deletion after restart.

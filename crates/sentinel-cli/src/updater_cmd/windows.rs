@@ -274,9 +274,15 @@ fn terminate_updated_throne(target: &Path) -> Result<()> {
                 .position(|c| *c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-            if ["Throne.exe", "ThroneCore.exe", "sing-box.exe", "xray.exe"]
-                .iter()
-                .any(|candidate| name.eq_ignore_ascii_case(candidate))
+            if [
+                "Throne.exe",
+                "ThroneCore.exe",
+                "Core.exe",
+                "sing-box.exe",
+                "xray.exe",
+            ]
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate))
             {
                 let process = OpenProcess(
                     PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
@@ -364,13 +370,7 @@ fn verify_throne(cfg: &SentinelConfig, previous: &ThroneStatus, headless: bool) 
     }
 }
 
-pub(super) fn upgrade_throne(cfg: &SentinelConfig, zip: &Path, stage: &Path) -> Result<()> {
-    extract_zip_safe(zip, stage)?;
-    let exe = find_file_recursive(stage, "Throne.exe", 3)
-        .context("archive does not contain Throne.exe")?;
-    let source = exe
-        .parent()
-        .context("missing archive application directory")?;
+pub(super) fn preflight_throne_target(cfg: &SentinelConfig) -> Result<PathBuf> {
     let configured = Path::new(&cfg.throne.app_path);
     let target = if configured
         .extension()
@@ -380,7 +380,20 @@ pub(super) fn upgrade_throne(cfg: &SentinelConfig, zip: &Path, stage: &Path) -> 
     } else {
         configured
     };
-    let target_guard = windows_trust::validate_directory_path(target)?;
+    if !target.join("Throne.exe").is_file() {
+        if let Some(user_dir) = crate::install_windows::find_user_throne_dir(&cfg.sentinel.user) {
+            bail!(
+                "update-throne only upgrades a system headless install at {} (not found). Detected per-user GUI install at {}. Update it directly or via WinGet, or run 'throne-sentinel install --with-headless' to install the headless service copy.",
+                target.display(),
+                user_dir.display()
+            );
+        }
+        bail!(
+            "installed Throne directory does not contain Throne.exe: {}",
+            target.display()
+        );
+    }
+    let _target_guard = windows_trust::validate_directory_path(target)?;
     let parent = target.parent().context("Throne install has no parent")?;
     let _parent_guard = windows_trust::validate_directory_path(parent)?;
     let target = fs::canonicalize(target).context("resolve installed Throne directory")?;
@@ -399,7 +412,20 @@ pub(super) fn upgrade_throne(cfg: &SentinelConfig, zip: &Path, stage: &Path) -> 
             );
         }
     }
+    Ok(target)
+}
+
+pub(super) fn upgrade_throne(cfg: &SentinelConfig, zip: &Path, stage: &Path) -> Result<()> {
+    let target = preflight_throne_target(cfg)?;
+    let target_guard = windows_trust::validate_directory_path(&target)?;
     let parent = target.parent().context("Throne install has no parent")?;
+    let _parent_guard = windows_trust::validate_directory_path(parent)?;
+    extract_zip_safe(zip, stage)?;
+    let exe = find_file_recursive(stage, "Throne.exe", 3)
+        .context("archive does not contain Throne.exe")?;
+    let source = exe
+        .parent()
+        .context("missing archive application directory")?;
     let backup = backup_name(&target);
     if backup.exists() {
         bail!("backup already exists: {}", backup.display());
@@ -479,7 +505,13 @@ pub(super) fn upgrade_throne(cfg: &SentinelConfig, zip: &Path, stage: &Path) -> 
             .context("restore the previous Throne session after rollback")?;
         bail!("Throne update rolled back: {error:#}");
     }
-    println!("Throne updated; previous version: {}", backup.display());
+    if let Err(err) = fs::remove_dir_all(&backup) {
+        eprintln!(
+            "Warning: could not remove previous Throne backup {}: {err}",
+            backup.display()
+        );
+    }
+    println!("Throne updated successfully.");
     Ok(())
 }
 
@@ -626,8 +658,27 @@ pub(super) fn self_update(cfg: &SentinelConfig, stage: &Path) -> Result<()> {
             }
             all_exited = false;
         }
-        if all_exited && let Err(error) = crate::install_windows::launch_desktop_process(&path) {
+        if all_exited
+            && let Err(error) = crate::install_windows::launch_desktop_process(&path, None)
+        {
             eprintln!("Updated tray could not start: {error:#}");
+        }
+    }
+    for (_, backup) in &swapped {
+        match fs::remove_file(backup) {
+            Ok(()) => {}
+            Err(err) if matches!(err.raw_os_error(), Some(5 | 32 | 33)) => {
+                if let Err(delete_err) = crate::install_windows::delete_after_reboot(backup) {
+                    eprintln!(
+                        "Warning: could not schedule backup {} for deletion after reboot: {delete_err}",
+                        backup.display()
+                    );
+                }
+            }
+            Err(err) => eprintln!(
+                "Warning: could not remove previous Sentinel backup {}: {err}",
+                backup.display()
+            ),
         }
     }
     Ok(())

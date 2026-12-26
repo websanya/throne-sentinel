@@ -363,6 +363,9 @@
       showToast('Action error: ' + e);
     } finally {
       actionBusy = false;
+      if (triggerBtn && triggerBtn.isConnected) {
+        triggerBtn.disabled = false;
+      }
       await loadState();
     }
   }
