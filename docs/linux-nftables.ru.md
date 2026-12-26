@@ -1,4 +1,4 @@
-# Linux: фаервол nftables и настройка systemd
+# Фаервол nftables и настройка systemd на Linux
 
 На Linux `throne-sentineld` держит fail-closed страховку через отдельную таблицу `table inet throne_sentinel` с политикой `policy drop` в цепочке `output`. Чужие таблицы UFW, Docker, firewalld и самого Throne демон не трогает и не сбрасывает.
 
@@ -24,8 +24,10 @@ table inet throne_sentinel {
 Через `table inet throne_sentinel` проходят только пакеты, попавшие в явные исключения:
 
 - Loopback (`oifname "lo"`), DHCPv4/DHCPv6, соседский обмен ICMPv6 (NDP/MLD) и IGMP.
+- Трафик на loopback после DNAT-перенаправления (`ct status dnat ip daddr 127.0.0.0/8` и `ct status dnat ip6 daddr ::1`, комментарии `sentinel-local-redirect4` и `sentinel-local-redirect6`) принимается сразу после `oifname "lo"`. Throne и `sing-box` в режиме `auto_redirect` переписывают адрес назначения на loopback в хуке `nat` output до срабатывания `table inet throne_sentinel`, пока `oifname` остается физическим WAN-интерфейсом. Если `sing-box` остановится, эти пакеты не уйдут через физический интерфейс.
 - Активные TUN-интерфейсы VPN (`tun*`, `utun*`, `throne*`, `nekoray*`, `singbox*`), которые ядро удаляет сразу после падения или остановки Throne.
-- Исходящие сокеты самого прокси с ненулевой меткой ядра (`meta mark != 0`). Выставить `SO_MARK` на Linux может только процесс с `CAP_NET_ADMIN`, поэтому обычные приложения не обходят защиту.
+- Пакеты UDP, ICMP и DNS после DNAT с входной меткой `sing-box` `auto_redirect` (`meta mark 0x00002023`, комментарий `sentinel-singbox-preroute`) пропускаются в `chain output` (где `oifname` еще равен исходному WAN-интерфейсу до перемаршрутизации), а парная цепочка `chain postrouting` (`type filter hook postrouting priority filter + 10; policy accept;`) разрешает `0x00002023` только при реальном выходном `oifname` из белого списка (`lo`, активные TUN-префиксы `tun*`, `utun*`, `throne*`, `nekoray*`, `singbox*` и интерфейсы сосуществования) и отбрасывает все остальное (`sentinel-drop-orphan-singbox`). Такая схема сохраняет рабочий ICMP/QUIC/DNS через VPN без `fib daddr oifname` (не поддерживается в `inet` output на ядре `7.0.0` в Ubuntu 26.04) и блокирует утечки `0x00002023` на любых физических интерфейсах сразу после исчезновения `throne-tun`.
+- Исходящие сокеты самого прокси с ненулевой меткой ядра, кроме входной метки `sing-box` `auto_redirect` (`meta mark != 0 meta mark != 0x00002023`). Выставить `SO_MARK` на Linux может только процесс с `CAP_NET_ADMIN` (или `CAP_NET_RAW` начиная с Linux 5.17), а исключение `0x00002023` не дает осиротевшей таблице `table inet sing-box` пропустить UDP/ICMP на физический WAN после `SIGKILL` процесса `ThroneCore`.
 - Интерфейсы сосуществования (`firewall.coexistence.allow_interfaces`), статические правила из `extra_rules_file` и вывод `dynamic_rules_command`.
 - Явно разрешенные подсети из `firewall.allow_cidrs`.
 - Локальные подсети (`@sentinel_lan4` и `@sentinel_lan6`) после опциональной блокировки открытого DNS на портах `53` и `853`.
@@ -73,13 +75,16 @@ sudo ./throne-sentinel install --with-headless
 
 `throne-sentineld.service` запускается `Before=network-pre.target` с флагами `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`, `LogsDirectory=throne-sentinel` и `CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE`.
 
-При установке с `--with-headless` юнит `throne-headless.service` запускает `Throne --headless` от пользователя `sentinel.user` с `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW`. Так права на каталог `~/.config/Throne` не ломаются при переключении `throne-sentinel mode gui` и `throne-sentinel mode headless`.
+При установке с `--with-headless` юнит `throne-headless.service` запускает `Throne --headless` от пользователя `sentinel.user` без переопределений `AmbientCapabilities=` и `CapabilityBoundingSet=`. Ядро Linux сбрасывает ambient capabilities при запуске `setuid`-файла, а ограниченный `CapabilityBoundingSet=` отбирает у `ThroneCore` (`04755 root:root`, как в штатном `.deb` Throne) права, нужные для проверки родительского процесса, TUN и таблицы kill switch с флагом `flags owner` (`table inet throne-guard-<pid>`).
+
+Команды `sudo throne-sentinel install --with-headless` и `update-throne` проверяют, что `Throne`, `ThroneCore` и все родительские каталоги до `/` уже принадлежат `root` и не открыты на запись для группы и остальных (например, `/opt/Throne`). Пользовательские бинарники отклоняются до выставления прав `0755` на `Throne` и `04755` на `ThroneCore`. Поскольку `04755` (как и в upstream-пакете) дает локальным процессам вызов `ThroneCore` с правами `root`, держите `/opt/Throne` строго под управлением `root`. В режиме `mode gui` запускается `Throne -appdata`, поэтому настройки GUI остаются в `~/.config/Throne`, а не в принадлежащем `root` каталоге `/opt/Throne/config`.
 
 Кнопки в трее (`bypass`, `direct`, `lock`, `mode`, `stop`, `start`) запрашивают права через `/usr/bin/pkexec` по установленной политике Polkit. На серверах без Polkit те же команды выполняются через `sudo`.
 
 Ограничения на Linux-десктопах и в сети, о которых стоит знать заранее:
 
-- В чистом GNOME значки AppIndicator скрыты, пока не включено расширение `gnome-shell-extension-appindicator`. В KDE Plasma, XFCE, Cinnamon и MATE иконка трея работает сразу при наличии `libayatana-appindicator3-1` (стоит в `Recommends` у `.deb`).
+- В чистом GNOME значки AppIndicator скрыты, пока не включено расширение `gnome-shell-extension-appindicator`. Конфигурация проверена вживую на Ubuntu 26.04.1 LTS (GNOME 50 Wayland) с включенным `ubuntu-appindicators`. В KDE Plasma, XFCE, Cinnamon и MATE иконка трея работает сразу при наличии `libayatana-appindicator3-1` (стоит в `Recommends` у `.deb`).
+- Распаковка отдельного upstream-архива `Throne-*-linux-amd64.zip` на минимальных Ubuntu/Debian-десктопах требует `libopengl0` (`libOpenGL.so.0`). Пакет `.deb` самого Throne ставит эту библиотеку автоматически, а `throne-sentinel install --with-headless` проверяет зависимости через `ldd` заранее, до изменения юнитов systemd.
 - В минимальных оконных менеджерах (Sway, i3, Hyprland) для кнопок с `--gui-auth` в трее нужен запущенный Polkit-агент; без него `pkexec` вернет ошибку отсутствия агента, а привилегированные команды нужно запускать через `sudo` в терминале.
 - В чистых сессиях Wayland без XWayland для кнопки копирования диагностики в буфер установите `wl-clipboard` (`wl-copy`).
 - Netfilter прогоняет все базовые цепочки хука `output` независимо от `accept` в чужой таблице, поэтому Throne должен работать в TUN-режиме (трафик через `tun*`/`throne*`/`singbox*` и исходящие сокеты прокси с `SO_MARK != 0`). В режиме одного системного прокси без TUN понадобятся `allow_cidrs`, `coexistence` или `bypass`.

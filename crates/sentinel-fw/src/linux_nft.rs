@@ -151,6 +151,72 @@ pub fn parse_native_guard_tables(nft_list_tables: &str) -> Vec<(String, String)>
     out
 }
 
+/// Companion to [`parse_native_guard_tables`]: every native guard table plus any table named
+/// `sing-box` created by `sing-box` for `auto_redirect`/TUN policy routing. Flush paths use
+/// this so an orphaned `table inet sing-box` left after a SIGKILL of ThroneCore is cleaned up.
+pub fn parse_orphan_vpn_tables(nft_list_tables: &str) -> Vec<(String, String)> {
+    let mut out = parse_native_guard_tables(nft_list_tables);
+    for line in nft_list_tables.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 3 && cols[0] == "table" {
+            let family = cols[1];
+            let name = cols[2];
+            if name == "sing-box" && !out.iter().any(|(f, n)| f == family && n == name) {
+                out.push((family.to_string(), name.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Pure helper: does a `/proc/<pid>/exe` readlink target belong to a process that owns
+/// sing-box's table? Strips the ` (deleted)` suffix the kernel appends when the binary
+/// backing a running process was replaced or removed.
+pub fn parse_proc_exe_is_singbox_owner(raw_target: &str) -> bool {
+    let trimmed = raw_target.strip_suffix(" (deleted)").unwrap_or(raw_target);
+    let file_name = Path::new(trimmed)
+        .file_name()
+        .and_then(|name| name.to_str());
+    matches!(file_name, Some("ThroneCore" | "Core" | "sing-box"))
+}
+
+/// True when a ThroneCore, Core, or sing-box process is alive right now: used to decide
+/// whether `table inet sing-box` may be deleted during a native-guard flush (review B3).
+/// Falls back to `/proc/<pid>/comm` when `/proc/<pid>/exe` returns `PermissionDenied`
+/// (e.g. under `throne-sentineld.service`'s reduced `CapabilityBoundingSet` without
+/// `CAP_SYS_PTRACE`), and fails closed (`true`) if `/proc` cannot be enumerated.
+pub fn has_live_singbox_owner_process() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(proc_entries) = std::fs::read_dir("/proc") else {
+            return true;
+        };
+        for entry in proc_entries.flatten() {
+            let pid = entry.file_name();
+            let pid_str = pid.to_string_lossy();
+            if pid_str.is_empty() || !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let is_owner = match std::fs::read_link(format!("/proc/{pid_str}/exe")) {
+                Ok(target) => parse_proc_exe_is_singbox_owner(&target.to_string_lossy()),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    std::fs::read_to_string(format!("/proc/{pid_str}/comm"))
+                        .is_ok_and(|c| parse_proc_exe_is_singbox_owner(c.trim_end()))
+                }
+                Err(_) => false,
+            };
+            if is_owner {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn find_ip_bin() -> &'static str {
     for p in ["/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip"] {
@@ -345,6 +411,14 @@ impl LinuxNftBackend {
         s.push_str("    chain output {\n");
         s.push_str("        type filter hook output priority filter + 10; policy drop;\n");
         s.push_str("        oifname \"lo\" accept comment \"sentinel-loopback\"\n");
+        // Throne/sing-box auto_redirect DNATs to loopback in the nat output hook, which runs
+        // before this filter hook, so oifname is still the physical WAN interface here.
+        s.push_str(
+            "        ct status dnat ip daddr 127.0.0.0/8 accept comment \"sentinel-local-redirect4\"\n",
+        );
+        s.push_str(
+            "        ct status dnat ip6 daddr ::1 accept comment \"sentinel-local-redirect6\"\n",
+        );
         s.push_str("        udp sport 68 udp dport 67 accept comment \"sentinel-dhcp4\"\n");
         s.push_str("        udp sport 546 udp dport 547 accept comment \"sentinel-dhcp6\"\n");
         s.push_str("        meta l4proto ipv6-icmp icmpv6 type { 130, 131, 132, 133, 134, 135, 136, 137, 143 } accept comment \"sentinel-ndp\"\n");
@@ -358,8 +432,16 @@ impl LinuxNftBackend {
                 "        oifname \"{tun_pat}\" accept comment \"sentinel-vpn-tun\"\n"
             ));
         }
-        // Allow CAP_NET_ADMIN-marked upstream proxy sockets (sing-box/Throne policy routing fwmark)
-        s.push_str("        meta mark != 0 accept comment \"sentinel-vpn-marked\"\n");
+        // sing-box auto_redirect marks host UDP, ICMP, and DNATed DNS with 0x00002023 in output
+        // before rerouting to TUN while oifname is still the WAN interface; chain postrouting
+        // below restricts 0x00002023 to loopback, TUN, and coexistence interfaces.
+        s.push_str("        meta mark 0x00002023 accept comment \"sentinel-singbox-preroute\"\n");
+        // Exclude 0x00002023 (sing-box untrusted auto_redirect input mark) from upstream proxy
+        // mark acceptance: SIGKILL of ThroneCore can leave an orphaned `table inet sing-box`,
+        // which would otherwise leak marked host UDP/ICMP packets onto the physical WAN.
+        s.push_str(
+            "        meta mark != 0 meta mark != 0x00002023 accept comment \"sentinel-vpn-marked\"\n",
+        );
 
         for stmt in coexistence_stmts {
             s.push_str(&format!("        {stmt}\n"));
@@ -395,7 +477,26 @@ impl LinuxNftBackend {
             ));
         }
 
-        s.push_str("    }\n}\n");
+        s.push_str("    }\n");
+        s.push_str("    chain postrouting {\n");
+        s.push_str("        type filter hook postrouting priority filter + 10; policy accept;\n");
+        s.push_str("        meta mark != 0x00002023 accept comment \"sentinel-post-unmarked\"\n");
+        s.push_str("        oifname \"lo\" accept comment \"sentinel-post-loopback\"\n");
+        for tun_pat in ["tun*", "utun*", "throne*", "nekoray*", "singbox*"] {
+            s.push_str(&format!(
+                "        oifname \"{tun_pat}\" accept comment \"sentinel-post-vpn-tun\"\n"
+            ));
+        }
+        if !coexistence_stmts.is_empty() {
+            for coex_iface in &cfg.coexistence.allow_interfaces {
+                s.push_str(&format!(
+                    "        oifname \"{coex_iface}\" accept comment \"sentinel-post-coex-iface\"\n"
+                ));
+            }
+        }
+        s.push_str("        drop comment \"sentinel-drop-orphan-singbox\"\n");
+        s.push_str("    }\n");
+        s.push_str("}\n");
         s
     }
 
@@ -437,8 +538,22 @@ impl LinuxNftBackend {
                 out.contains("chain output")
                     && out.contains("policy drop")
                     && out.contains("sentinel-loopback")
+                    && out.contains("chain postrouting")
+                    && out.contains("sentinel-drop-orphan-singbox")
             })
             .unwrap_or(false)
+    }
+
+    /// True when `nft list tables` reports a live `table <family> sing-box` (sing-box's own
+    /// auto_redirect/TUN policy-routing table).
+    pub fn has_sing_box_table() -> bool {
+        match Self::run_nft(&["list", "tables"], None) {
+            Ok(out) => out.lines().any(|line| {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                cols.len() >= 3 && cols[0] == "table" && cols[2] == "sing-box"
+            }),
+            Err(_) => false,
+        }
     }
 
     fn delete_sentinel_table() -> Result<()> {
@@ -565,7 +680,14 @@ impl FirewallBackend for LinuxNftBackend {
 
     fn flush_native_guards(&mut self) -> Result<()> {
         if let Ok(tables_out) = Self::run_nft(&["list", "tables"], None) {
-            for (family, name) in parse_native_guard_tables(&tables_out) {
+            // B3: never delete `table inet sing-box` while ThroneCore, Core, or sing-box is
+            // still running; it may own live auto_redirect/TUN routing state.
+            let targets = if has_live_singbox_owner_process() {
+                parse_native_guard_tables(&tables_out)
+            } else {
+                parse_orphan_vpn_tables(&tables_out)
+            };
+            for (family, name) in targets {
                 let _ = Self::run_nft(&["delete", "table", &family, &name], None);
             }
         }
@@ -657,6 +779,7 @@ table inet firewalld
 table inet throne_sentinel
 table inet throne_guard_1234
 table inet nekoray-tun
+table inet sing-box
 ";
         let found = parse_native_guard_tables(tables);
         assert_eq!(
@@ -666,6 +789,59 @@ table inet nekoray-tun
                 ("inet".to_string(), "nekoray-tun".to_string()),
             ]
         );
+        assert!(
+            !found.iter().any(|(_, n)| n == "sing-box"),
+            "parse_native_guard_tables must never include sing-box's own table"
+        );
+    }
+
+    #[test]
+    fn parses_proc_exe_singbox_owner() {
+        assert!(parse_proc_exe_is_singbox_owner("ThroneCore"));
+        assert!(parse_proc_exe_is_singbox_owner(
+            "/opt/Throne/ThroneCore (deleted)"
+        ));
+        assert!(parse_proc_exe_is_singbox_owner("/usr/bin/sing-box"));
+        assert!(parse_proc_exe_is_singbox_owner("/opt/Throne/Core"));
+        assert!(!parse_proc_exe_is_singbox_owner("/opt/Throne/Throne"));
+        assert!(!parse_proc_exe_is_singbox_owner("/usr/bin/curl"));
+    }
+
+    #[test]
+    fn parses_orphan_vpn_tables_includes_sing_box_alongside_native_guards() {
+        let tables = "\
+table inet filter
+table ip nat
+table ip docker
+table inet ufw
+table inet firewalld
+table inet throne_sentinel
+table inet throne_guard_1234
+table inet nekoray-tun
+table inet sing-box
+";
+        let found = parse_orphan_vpn_tables(tables);
+        assert_eq!(
+            found,
+            vec![
+                ("inet".to_string(), "throne_guard_1234".to_string()),
+                ("inet".to_string(), "nekoray-tun".to_string()),
+                ("inet".to_string(), "sing-box".to_string()),
+            ]
+        );
+        for foreign in [
+            "filter",
+            "nat",
+            "docker",
+            "ufw",
+            "firewalld",
+            "throne_sentinel",
+        ] {
+            assert!(
+                !found.iter().any(|(_, n)| n == foreign),
+                "parse_orphan_vpn_tables must not include foreign table {foreign}"
+            );
+        }
     }
 
     #[test]
@@ -688,7 +864,32 @@ table inet nekoray-tun
         assert!(rules.contains("policy drop;"));
         assert!(rules.contains("oifname \"lo\" accept"));
         assert!(rules.contains("oifname \"tun*\" accept"));
-        assert!(rules.contains("meta mark != 0 accept"));
+        assert!(
+            rules.contains("meta mark 0x00002023 accept comment \"sentinel-singbox-preroute\"")
+        );
+        assert!(!rules.contains("sentinel-tun-dns-dnat"));
+        assert!(!rules.contains("fib daddr oifname"));
+        assert!(rules.contains("chain postrouting"));
+        assert!(
+            rules.contains("type filter hook postrouting priority filter + 10; policy accept;")
+        );
+        let postrouting = &rules[rules.find("chain postrouting").expect("postrouting chain")..];
+        assert!(
+            postrouting
+                .contains("meta mark != 0x00002023 accept comment \"sentinel-post-unmarked\"")
+        );
+        assert!(postrouting.contains("oifname \"lo\" accept comment \"sentinel-post-loopback\""));
+        assert!(
+            postrouting.contains("oifname \"throne*\" accept comment \"sentinel-post-vpn-tun\"")
+        );
+        assert!(
+            postrouting.contains("oifname \"wg0\" accept comment \"sentinel-post-coex-iface\"")
+        );
+        assert!(postrouting.contains("drop comment \"sentinel-drop-orphan-singbox\""));
+        assert!(rules.contains(
+            "meta mark != 0 meta mark != 0x00002023 accept comment \"sentinel-vpn-marked\""
+        ));
+        assert!(!rules.contains("meta mark != 0 accept"));
         assert!(rules.contains("oifname \"wg0\" accept"));
         assert!(rules.contains("ip daddr 198.51.100.0/24 accept"));
         assert!(rules.contains("ip6 daddr 2001:db8::/32 accept"));
@@ -696,6 +897,19 @@ table inet nekoray-tun
         assert!(rules.contains("tcp dport { 53, 853 } drop"));
         assert!(rules.contains("oifname \"enp0s3\" ip daddr != @sentinel_lan4 drop"));
         assert!(rules.contains("oifname \"enp0s3\" ip6 daddr != @sentinel_lan6 drop"));
+        assert!(rules.contains(
+            "ct status dnat ip daddr 127.0.0.0/8 accept comment \"sentinel-local-redirect4\""
+        ));
+        assert!(
+            rules.contains(
+                "ct status dnat ip6 daddr ::1 accept comment \"sentinel-local-redirect6\""
+            )
+        );
+        let rule_pos = |needle: &str| rules.find(needle).expect("rule comment present");
+        assert!(rule_pos("sentinel-loopback") < rule_pos("sentinel-local-redirect4"));
+        assert!(rule_pos("sentinel-loopback") < rule_pos("sentinel-local-redirect6"));
+        assert!(rule_pos("sentinel-local-redirect4") < rule_pos("sentinel-fallback-wan-ipv4"));
+        assert!(rule_pos("sentinel-local-redirect6") < rule_pos("sentinel-fallback-wan-ipv4"));
     }
 
     #[test]
