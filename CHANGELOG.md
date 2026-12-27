@@ -4,6 +4,16 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-12-27
+
+Windows release binaries now statically link the MSVC C runtime, removing the `Microsoft.VCRedist.2015+` runtime dependency from WinGet manifests.
+
+### Changed
+
+- Enabled `+crt-static` for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` in `.cargo/config.toml` (#42).
+- Removed `Microsoft.VCRedist.2015+` `PackageDependencies` from `scripts/render-windows-manifests.py` (#42).
+- Added a PE import-table check in `.github/workflows/release.yml` verifying no Windows release binary dynamically imports `vcruntime*.dll` (#42).
+
 ## [0.4.4] - 2026-12-27
 
 Linux `nftables`, systemd headless, updater, and tray relaunch hardening verified live on Ubuntu 26.04.1 LTS (kernel 7.0.0-48-generic, GNOME 50 Wayland, `nftables` v1.1.6, Throne 1.4.6 and 1.4.7).
