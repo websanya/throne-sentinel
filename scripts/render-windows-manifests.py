@@ -86,9 +86,7 @@ def render_manifests(version: str, amd64_sha: str, arm64_sha: str) -> dict[str, 
                       + "ArchiveBinariesDependOnPath: true\nNestedInstallerFiles:\n" + files
                       + "Installers:\n"
                       + f'  - Architecture: x64\n    InstallerUrl: {urls["amd64"]}\n    InstallerSha256: "{amd64_sha.upper()}"\n'
-                      + "    Dependencies:\n      PackageDependencies:\n        - PackageIdentifier: Microsoft.VCRedist.2015+.x64\n"
                       + f'  - Architecture: arm64\n    InstallerUrl: {urls["arm64"]}\n    InstallerSha256: "{arm64_sha.upper()}"\n'
-                      + "    Dependencies:\n      PackageDependencies:\n        - PackageIdentifier: Microsoft.VCRedist.2015+.arm64\n"
                       + f"ManifestType: installer\nManifestVersion: {MANIFEST_VERSION}\n")
     locale_yaml = (LOCALE_HEADER + common
                    + "PackageLocale: en-US\nPublisher: websanya\n"
@@ -162,15 +160,9 @@ def run_self_test() -> None:
         "  - Architecture: x64",
         f"    InstallerUrl: {base}/{names[0]}",
         f'    InstallerSha256: "{"A" * 64}"',
-        "    Dependencies:",
-        "      PackageDependencies:",
-        "        - PackageIdentifier: Microsoft.VCRedist.2015+.x64",
         "  - Architecture: arm64",
         f"    InstallerUrl: {base}/{names[1]}",
         f'    InstallerSha256: "{"B" * 64}"',
-        "    Dependencies:",
-        "      PackageDependencies:",
-        "        - PackageIdentifier: Microsoft.VCRedist.2015+.arm64",
     ]
     locale = rendered["winget/websanya.ThroneSentinel.locale.en-US.yaml"].splitlines()
     assert "PublisherUrl: https://websanya.ru/" in locale

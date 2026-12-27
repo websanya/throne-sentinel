@@ -217,6 +217,54 @@ jobs:
         run: |
           "./target/${TARGET}/release/throne-sentinel.exe" --version
           "./target/${TARGET}/release/throne-sentineld.exe" --print-rules
+          PYTHON=python3
+          if ! python3 --version > /dev/null 2>&1; then
+            PYTHON=python
+          fi
+          "$PYTHON" -c '
+          import struct, sys
+          from pathlib import Path
+
+          def pe_imports(data: bytes) -> list[str]:
+              pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+              if data[pe_off:pe_off + 4] != b"PE\0\0":
+                  raise ValueError("invalid PE signature")
+              nsect = struct.unpack_from("<H", data, pe_off + 6)[0]
+              opt_size = struct.unpack_from("<H", data, pe_off + 20)[0]
+              opt_off = pe_off + 24
+              magic = struct.unpack_from("<H", data, opt_off)[0]
+              imp_rva = struct.unpack_from("<I", data, opt_off + (120 if magic == 0x20B else 104))[0]
+              sect_off = opt_off + opt_size
+              sects = [
+                  (vaddr, max(vsize, rsize), roff)
+                  for i in range(nsect)
+                  for vsize, vaddr, rsize, roff in [struct.unpack_from("<IIII", data, sect_off + i * 40 + 8)]
+              ]
+              def rva2off(rva: int):
+                  for va, sz, ro in sects:
+                      if va <= rva < va + sz:
+                          return ro + (rva - va)
+                  return None
+              out = []
+              off = rva2off(imp_rva)
+              while off is not None:
+                  _, _, _, name_rva, _ = struct.unpack_from("<IIIII", data, off)
+                  if not name_rva:
+                      break
+                  noff = rva2off(name_rva)
+                  end = data.index(b"\0", noff)
+                  out.append(data[noff:end].decode("ascii", "replace"))
+                  off += 20
+              return out
+
+          bin_dir = Path(sys.argv[1])
+          for exe in ("throne-sentinel.exe", "throne-sentineld.exe", "throne-sentinel-tray.exe"):
+              imports = pe_imports((bin_dir / exe).read_bytes())
+              bad = [dll for dll in imports if dll.lower().startswith("vcruntime")]
+              if bad:
+                  raise SystemExit(f"{exe} dynamically imports VC runtime: {bad}")
+              print(f"{exe}: static CRT OK ({len(imports)} DLL imports)")
+          ' "target/${TARGET}/release"
 
       - name: Package standalone ZIP
         shell: bash
