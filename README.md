@@ -2,9 +2,10 @@
 
 [English](README.md) | [Русский](README.ru.md) | [Website & Docs](https://websanya.github.io/throne-sentinel/)
 
-[![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
-[![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
+[![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/websanya/throne-sentinel)](https://github.com/websanya/throne-sentinel/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 Fail-closed OS firewall guard, tray controller, localhost Battle-Card UI, CLI, and release updater for `Throne --headless`.
 
@@ -252,6 +253,10 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 ## Security
 
 See [SECURITY.md](SECURITY.md) ([Russian version](SECURITY.ru.md)) for the threat model, localhost UI hardening details, and how to report vulnerabilities privately.
+
+---
+
+[Support development of throne-sentinel on Boosty](https://boosty.to/websanya)
 
 ## License
 

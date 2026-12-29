@@ -2,9 +2,10 @@
 
 [English](README.md) | [Русский](README.ru.md) | [Сайт и документация](https://websanya.github.io/throne-sentinel/ru/)
 
-[![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
-[![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/websanya/throne-sentinel/actions/workflows/ci.yml)
+[![Security](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/websanya/throne-sentinel/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/websanya/throne-sentinel)](https://github.com/websanya/throne-sentinel/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 Резервный файрвол с политикой fail-closed, контроллер в трее, локальный интерфейс Battle-Card, CLI и обновления для `Throne --headless`.
 
@@ -252,6 +253,10 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 ## Безопасность
 
 Описание модели угроз, мер защиты локального интерфейса и порядок приватного сообщения об уязвимостях приведены в [SECURITY.ru.md](SECURITY.ru.md) и [SECURITY.md](SECURITY.md).
+
+---
+
+[Поддержать разработку throne-sentinel на Boosty](https://boosty.to/websanya)
 
 ## Лицензия
 
