@@ -20,8 +20,8 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.4.5"
-RELEASE_DATE = "2026-12-27"
+RELEASE_VERSION = "0.4.6"
+RELEASE_DATE = "2026-12-31"
 DATE_PUBLISHED = "2026-12-09"
 
 HUB_ORIGIN = "https://websanya.github.io/"
