@@ -20,8 +20,8 @@ SITE_DIR = REPO_ROOT / "site"
 CHANGELOG_PATH = REPO_ROOT / "CHANGELOG.md"
 
 # Explicit release metadata checked against the top versioned entry in CHANGELOG.md
-RELEASE_VERSION = "0.4.5"
-RELEASE_DATE = "2026-12-27"
+RELEASE_VERSION = "0.4.6"
+RELEASE_DATE = "2026-12-31"
 DATE_PUBLISHED = "2026-12-09"
 
 HUB_ORIGIN = "https://websanya.github.io/"
@@ -295,7 +295,8 @@ COPY = {
             ("v0.4.2", "Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch", "Released"),
             ("v0.4.3", "Fixed missing & characters in tray menus on Windows, macOS, and Linux", "Released"),
             ("v0.4.4", "Linux two-chain nftables, hardened headless systemd unit and setuid checks, atomic portable config migration, tray self-update relaunch fix, verified on Ubuntu 26.04.1 LTS", "Released"),
-            (f"v{RELEASE_VERSION}", "Statically linked Windows MSVC runtime (+crt-static) and removed the Microsoft.VCRedist.2015+ WinGet dependency", "Current"),
+            ("v0.4.5", "Statically linked Windows MSVC runtime (+crt-static) and removed the Microsoft.VCRedist.2015+ WinGet dependency", "Released"),
+            (f"v{RELEASE_VERSION}", "Updated tiny_http to 0.12.2 to resolve RUSTSEC-2026-0729 and RUSTSEC-2026-0730", "Current"),
             ("v1.0.0", "Native gpui desktop window and signed installers", "Planned"),
         ],
         "sec_nongoals_title": "Explicit non-goals",
@@ -543,7 +544,8 @@ COPY = {
             ("v0.4.2", "Предварительная проверка пути в Windows-апдейтере, распознавание Core.exe (Throne 1.4.7), возврат результатов UAC, согласованный статус egress в CLI-апдейтере и трее, более надежный запуск десктопного приложения", "Выпущена"),
             ("v0.4.3", "Исправлено пропадание символа & в меню трея на Windows, macOS и Linux", "Выпущена"),
             ("v0.4.4", "Двухцепочечный nftables в Linux, харденинг headless-юнита systemd и проверок setuid, атомарный перенос портативного config/, исправление перезапуска трея при self-update, проверка на Ubuntu 26.04.1 LTS", "Выпущена"),
-            (f"v{RELEASE_VERSION}", "Статическая линковка рантайма MSVC в Windows (+crt-static) и удаление зависимости Microsoft.VCRedist.2015+ из манифестов WinGet", "Текущая"),
+            ("v0.4.5", "Статическая линковка рантайма MSVC в Windows (+crt-static) и удаление зависимости Microsoft.VCRedist.2015+ из манифестов WinGet", "Выпущена"),
+            (f"v{RELEASE_VERSION}", "Обновлен tiny_http до 0.12.2 для закрытия RUSTSEC-2026-0729 и RUSTSEC-2026-0730", "Текущая"),
             ("v1.0.0", "Нативное окно на gpui и подписанные установщики", "В планах"),
         ],
         "sec_nongoals_title": "Чего проект намеренно не делает",

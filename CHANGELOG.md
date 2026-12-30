@@ -4,6 +4,14 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6] - 2026-12-31
+
+Security update for the `tiny_http` dependency.
+
+### Security
+
+- Updated `tiny_http` from 0.12.0 to 0.12.2 to resolve RUSTSEC-2026-0729 and RUSTSEC-2026-0730 reported by `cargo-audit`.
+
 ## [0.4.5] - 2026-12-27
 
 Windows release binaries now statically link the MSVC C runtime, removing the `Microsoft.VCRedist.2015+` runtime dependency from WinGet manifests.

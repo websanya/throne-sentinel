@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.5"
+version = "0.4.6"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -34,15 +34,15 @@ sha2 = "0.11"
 subtle = "2"
 tao = "0.37"
 tempfile = "3"
-tiny_http = "0.12"
+tiny_http = "0.12.2"
 toml = "1.2"
 tray-icon = "0.26"
 ureq = { version = "3", features = ["json"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-sentinel-core = { version = "0.4.5", path = "crates/sentinel-core" }
-sentinel-api = { version = "0.4.5", path = "crates/sentinel-api" }
-sentinel-fw = { version = "0.4.5", path = "crates/sentinel-fw" }
+sentinel-core = { version = "0.4.6", path = "crates/sentinel-core" }
+sentinel-api = { version = "0.4.6", path = "crates/sentinel-api" }
+sentinel-fw = { version = "0.4.6", path = "crates/sentinel-fw" }
 
 [profile.release]
 lto = true
