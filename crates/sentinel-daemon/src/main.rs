@@ -40,6 +40,11 @@ struct Args {
     #[arg(long)]
     print_rules: bool,
 
+    /// Run the guard loop interactively in the foreground (default on Unix; required for console execution on Windows)
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[arg(long)]
+    foreground: bool,
+
     #[cfg(target_os = "windows")]
     #[arg(long, conflicts_with = "run_throne_service")]
     service: bool,
@@ -47,6 +52,22 @@ struct Args {
     #[cfg(target_os = "windows")]
     #[arg(long)]
     run_throne_service: bool,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn requires_explicit_windows_mode(
+    is_windows: bool,
+    print_rules: bool,
+    foreground: bool,
+    service: bool,
+    run_throne_service: bool,
+) -> bool {
+    is_windows && !print_rules && !foreground && !service && !run_throne_service
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_mode_guidance() -> &'static str {
+    "throne-sentineld on Windows runs as the ThroneSentinel service ('throne-sentinel install'). Use --print-rules to preview filters or --foreground to run interactively."
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -643,6 +664,17 @@ fn main() -> Result<()> {
     if args.service || args.run_throne_service {
         return windows_svc::dispatch(args.config, args.run_throne_service);
     }
+    #[cfg(target_os = "windows")]
+    if requires_explicit_windows_mode(
+        true,
+        args.print_rules,
+        args.foreground,
+        args.service,
+        args.run_throne_service,
+    ) {
+        println!("{}", windows_mode_guidance());
+        return Ok(());
+    }
     let cfg = SentinelConfig::load_for_daemon(args.config.as_deref())?;
     let fw = create_platform_backend_for_config(&cfg);
 
@@ -924,6 +956,51 @@ mod tests {
         assert!(st.fallback_active);
         assert!(st.bypass_until.is_none());
         assert_eq!(hook.rearm_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn windows_mode_flags_parse() {
+        for (argv, foreground, print_rules) in [
+            (&["throne-sentineld"][..], false, false),
+            (&["throne-sentineld", "--foreground"][..], true, false),
+            (&["throne-sentineld", "--print-rules"][..], false, true),
+        ] {
+            let args = Args::try_parse_from(argv).unwrap();
+            assert_eq!(args.foreground, foreground);
+            assert_eq!(args.print_rules, print_rules);
+        }
+    }
+
+    #[test]
+    fn windows_requires_an_explicit_mode() {
+        assert!(requires_explicit_windows_mode(
+            true, false, false, false, false
+        ));
+        assert!(!requires_explicit_windows_mode(
+            false, false, false, false, false
+        ));
+        for (print_rules, foreground, service, run_throne_service) in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, true, false),
+            (false, false, false, true),
+        ] {
+            assert!(!requires_explicit_windows_mode(
+                true,
+                print_rules,
+                foreground,
+                service,
+                run_throne_service,
+            ));
+        }
+    }
+
+    #[test]
+    fn windows_guidance_names_the_supported_modes() {
+        let msg = windows_mode_guidance();
+        assert!(msg.contains("--print-rules"));
+        assert!(msg.contains("--foreground"));
+        assert!(msg.contains("throne-sentinel install"));
     }
 
     #[cfg(unix)]
