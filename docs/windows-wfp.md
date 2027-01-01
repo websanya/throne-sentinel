@@ -104,7 +104,7 @@ throne-sentinel verify
 netsh wfp show filters
 ```
 
-Find the Throne Sentinel provider or sublayer in the filter export. `throne-sentineld --print-rules` prints the planned rules from configuration.
+Find the Throne Sentinel provider or sublayer in the filter export. `throne-sentineld --print-rules` prints the planned rules from configuration. On Windows, `throne-sentineld.exe` runs under SCM with `--service`, uses `--run-throne-service` as the internal SCM mode for `ThroneHeadless`, previews planned filters with `--print-rules`, and requires `--foreground` for interactive console execution. Launching it with no arguments prints guidance and exits 0 without arming persistent WFP filters, while passing `--config` without a mode flag exits with an error instead of starting the guard. After a `--foreground` run exits, persistent WFP filters stay armed until `throne-sentinel unlock-direct` or `throne-sentinel stop` runs.
 
 - Run `throne-sentinel unlock-direct` to pause the guard for direct access. If the control pipe is unavailable, the command stops the services and clears the WFP rules directly.
 - Run `throne-sentinel stop` to stop both installed services, set them to manual startup, and clear the guard. `throne-sentinel start` re-enables them.

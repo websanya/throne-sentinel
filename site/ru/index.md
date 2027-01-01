@@ -36,11 +36,11 @@ sudo throne-sentinel verify
 ### Debian / Ubuntu (.deb)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.6/throne-sentinel_0.4.6_amd64.deb &&
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.6/SHA256SUMS.txt &&
-deb_checksum=$(awk '$2 == "throne-sentinel_0.4.6_amd64.deb"' SHA256SUMS.txt) &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.7/throne-sentinel_0.4.7_amd64.deb &&
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.7/SHA256SUMS.txt &&
+deb_checksum=$(awk '$2 == "throne-sentinel_0.4.7_amd64.deb"' SHA256SUMS.txt) &&
 [ -n "$deb_checksum" ] && printf '%s\n' "$deb_checksum" | sha256sum -c - &&
-sudo apt install ./throne-sentinel_0.4.6_amd64.deb &&
+sudo apt install ./throne-sentinel_0.4.7_amd64.deb &&
 sudoedit /etc/throne-sentinel/config.toml &&
 sudo systemctl enable --now throne-sentineld.service &&
 throne-sentinel verify
@@ -63,7 +63,7 @@ throne-sentinel verify
 
 Скачайте ZIP для x64 (amd64) или ARM64 и перед распаковкой сверьте SHA-256 по SHA256SUMS.txt. Запустите Throne с включенным локальным API и откройте PowerShell от имени администратора в каталоге с распакованными файлами.
 
-[Релиз v0.4.6](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.6) · [Руководство для Windows](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md)
+[Релиз v0.4.7](https://github.com/websanya/throne-sentinel/releases/tag/v0.4.7) · [Руководство для Windows](https://github.com/websanya/throne-sentinel/blob/main/docs/windows-wfp.ru.md)
 
 Бинарники Windows не подписаны, поэтому SmartScreen может показать предупреждение. Проверено в CI на windows-latest и на физическом ПК с Windows 11 x64 и Throne 1.4.7.
 
@@ -75,8 +75,8 @@ throne-sentinel verify
 ### Архив (macOS)
 
 ```bash
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.6/throne-sentinel-v0.4.6-macos-arm64.zip
-curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.6/SHA256SUMS.txt
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.7/throne-sentinel-v0.4.7-macos-arm64.zip
+curl -fLO https://github.com/websanya/throne-sentinel/releases/download/v0.4.7/SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 xattr -dr com.apple.quarantine ./throne-sentinel*
 ```
@@ -152,7 +152,8 @@ dynamic_rules_command = "/Library/Application Support/Throne Sentinel/hooks/corp
 | v0.4.3 | Исправлено пропадание символа & в меню трея на Windows, macOS и Linux | Выпущена |
 | v0.4.4 | Двухцепочечный nftables в Linux, харденинг headless-юнита systemd и проверок setuid, атомарный перенос портативного config/, исправление перезапуска трея при self-update, проверка на Ubuntu 26.04.1 LTS | Выпущена |
 | v0.4.5 | Статическая линковка рантайма MSVC в Windows (+crt-static) и удаление зависимости Microsoft.VCRedist.2015+ из манифестов WinGet | Выпущена |
-| v0.4.6 | Обновлен tiny_http до 0.12.2 для закрытия RUSTSEC-2026-0729 и RUSTSEC-2026-0730 | Текущая |
+| v0.4.6 | Обновлен tiny_http до 0.12.2 для закрытия RUSTSEC-2026-0729 и RUSTSEC-2026-0730 | Выпущена |
+| v0.4.7 | Обязательный явный флаг режима (--service, --run-throne-service, --print-rules или --foreground) для throne-sentineld.exe в Windows, чтобы запуск без аргументов не включал постоянные фильтры WFP | Текущая |
 | v1.0.0 | Нативное окно на gpui и подписанные установщики | В планах |
 
 ## Чего проект намеренно не делает
