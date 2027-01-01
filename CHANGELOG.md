@@ -4,6 +4,14 @@ All notable changes to `throne-sentinel` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7] - 2027-01-01
+
+Windows daemon launches now require an explicit execution-mode flag so accidental console runs do not arm persistent WFP filters.
+
+### Fixed
+
+- Required an explicit mode flag (`--service`, `--run-throne-service`, `--print-rules`, or `--foreground`) when starting `throne-sentineld.exe` on Windows; running with no arguments prints mode guidance and exits 0 without touching WFP filters, while Unix keeps its default foreground loop (#48).
+
 ## [0.4.6] - 2026-12-31
 
 Security update for the `tiny_http` dependency.
