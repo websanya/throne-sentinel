@@ -37,7 +37,7 @@ struct Args {
     config: Option<PathBuf>,
 
     /// Dry-run: print rendered firewall rules and exit
-    #[arg(long)]
+    #[arg(long, conflicts_with = "foreground")]
     print_rules: bool,
 
     /// Run the guard loop interactively in the foreground (default on Unix; required for console execution on Windows)
@@ -46,23 +46,40 @@ struct Args {
     foreground: bool,
 
     #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "run_throne_service")]
+    #[arg(long, conflicts_with_all = ["run_throne_service", "foreground", "print_rules"])]
     service: bool,
 
     #[cfg(target_os = "windows")]
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["foreground", "print_rules"])]
     run_throne_service: bool,
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn requires_explicit_windows_mode(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowsStartupAction {
+    Run,
+    ExitGuidance,
+    ErrorGuidance,
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_startup_action(
     is_windows: bool,
+    has_config: bool,
     print_rules: bool,
     foreground: bool,
     service: bool,
     run_throne_service: bool,
-) -> bool {
-    is_windows && !print_rules && !foreground && !service && !run_throne_service
+) -> WindowsStartupAction {
+    if is_windows && !print_rules && !foreground && !service && !run_throne_service {
+        if has_config {
+            WindowsStartupAction::ErrorGuidance
+        } else {
+            WindowsStartupAction::ExitGuidance
+        }
+    } else {
+        WindowsStartupAction::Run
+    }
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -665,15 +682,22 @@ fn main() -> Result<()> {
         return windows_svc::dispatch(args.config, args.run_throne_service);
     }
     #[cfg(target_os = "windows")]
-    if requires_explicit_windows_mode(
+    match windows_startup_action(
         true,
+        args.config.is_some(),
         args.print_rules,
         args.foreground,
         args.service,
         args.run_throne_service,
     ) {
-        println!("{}", windows_mode_guidance());
-        return Ok(());
+        WindowsStartupAction::Run => {}
+        WindowsStartupAction::ExitGuidance => {
+            println!("{}", windows_mode_guidance());
+            return Ok(());
+        }
+        WindowsStartupAction::ErrorGuidance => {
+            anyhow::bail!("{}", windows_mode_guidance());
+        }
     }
     let cfg = SentinelConfig::load_for_daemon(args.config.as_deref())?;
     let fw = create_platform_backend_for_config(&cfg);
@@ -973,25 +997,57 @@ mod tests {
 
     #[test]
     fn windows_requires_an_explicit_mode() {
-        assert!(requires_explicit_windows_mode(
-            true, false, false, false, false
-        ));
-        assert!(!requires_explicit_windows_mode(
-            false, false, false, false, false
-        ));
-        for (print_rules, foreground, service, run_throne_service) in [
-            (true, false, false, false),
-            (false, true, false, false),
-            (false, false, true, false),
-            (false, false, false, true),
+        assert_eq!(
+            windows_startup_action(true, false, false, false, false, false),
+            WindowsStartupAction::ExitGuidance
+        );
+        assert_eq!(
+            windows_startup_action(true, true, false, false, false, false),
+            WindowsStartupAction::ErrorGuidance
+        );
+        assert_eq!(
+            windows_startup_action(false, false, false, false, false, false),
+            WindowsStartupAction::Run
+        );
+        assert_eq!(
+            windows_startup_action(false, true, false, false, false, false),
+            WindowsStartupAction::Run
+        );
+        for mask in 1..16_u8 {
+            for has_config in [false, true] {
+                assert_eq!(
+                    windows_startup_action(
+                        true,
+                        has_config,
+                        mask & 1 != 0,
+                        mask & 2 != 0,
+                        mask & 4 != 0,
+                        mask & 8 != 0,
+                    ),
+                    WindowsStartupAction::Run
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn print_rules_conflicts_with_foreground() {
+        let err = Args::try_parse_from(["throne-sentineld", "--print-rules", "--foreground"])
+            .unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_service_flags_conflict_with_console_modes() {
+        for argv in [
+            ["throne-sentineld", "--service", "--foreground"],
+            ["throne-sentineld", "--service", "--print-rules"],
+            ["throne-sentineld", "--run-throne-service", "--foreground"],
+            ["throne-sentineld", "--run-throne-service", "--print-rules"],
         ] {
-            assert!(!requires_explicit_windows_mode(
-                true,
-                print_rules,
-                foreground,
-                service,
-                run_throne_service,
-            ));
+            let err = Args::try_parse_from(argv).unwrap_err();
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
         }
     }
 

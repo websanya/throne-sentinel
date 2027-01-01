@@ -10,7 +10,7 @@ Windows daemon launches now require an explicit execution-mode flag so accidenta
 
 ### Fixed
 
-- Required an explicit mode flag (`--service`, `--run-throne-service`, `--print-rules`, or `--foreground`) when starting `throne-sentineld.exe` on Windows; running with no arguments prints mode guidance and exits 0 without touching WFP filters, while Unix keeps its default foreground loop (#48).
+- Required an explicit mode flag (`--service`, `--run-throne-service`, `--print-rules`, or `--foreground`) when starting `throne-sentineld.exe` on Windows; zero-argument runs print mode guidance to stdout and exit 0 without touching WFP filters, while passing `--config` without a mode flag returns a nonzero error with guidance on stderr. Unix keeps its default foreground loop (#48).
 
 ## [0.4.6] - 2026-12-31
 

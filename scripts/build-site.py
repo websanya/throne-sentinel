@@ -547,7 +547,7 @@ COPY = {
             ("v0.4.4", "Двухцепочечный nftables в Linux, харденинг headless-юнита systemd и проверок setuid, атомарный перенос портативного config/, исправление перезапуска трея при self-update, проверка на Ubuntu 26.04.1 LTS", "Выпущена"),
             ("v0.4.5", "Статическая линковка рантайма MSVC в Windows (+crt-static) и удаление зависимости Microsoft.VCRedist.2015+ из манифестов WinGet", "Выпущена"),
             ("v0.4.6", "Обновлен tiny_http до 0.12.2 для закрытия RUSTSEC-2026-0729 и RUSTSEC-2026-0730", "Выпущена"),
-            (f"v{RELEASE_VERSION}", "Явный флаг режима (--service, --run-throne-service, --print-rules или --foreground) для throne-sentineld.exe в Windows, чтобы запуск без аргументов не включал постоянные фильтры WFP", "Текущая"),
+            (f"v{RELEASE_VERSION}", "Обязательный явный флаг режима (--service, --run-throne-service, --print-rules или --foreground) для throne-sentineld.exe в Windows, чтобы запуск без аргументов не включал постоянные фильтры WFP", "Текущая"),
             ("v1.0.0", "Нативное окно на gpui и подписанные установщики", "В планах"),
         ],
         "sec_nongoals_title": "Чего проект намеренно не делает",

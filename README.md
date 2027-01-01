@@ -64,8 +64,8 @@ The diagram shows macOS. For privilege boundaries across platforms, the wire pro
 | `v0.4.2` | Windows updater path pre-check, Core.exe (Throne 1.4.7) recognition, UAC result reporting, consistent egress status in the CLI updater and tray, and more reliable desktop app launch | Released |
 | `v0.4.3` | Fixed missing `&` characters in tray menus on Windows, macOS, and Linux | Released |
 | `v0.4.4` | Linux two-chain `nftables`, hardened `throne-headless.service` and `setuid` checks, atomic portable config migration, `self-update` tray relaunch fix, verified on Ubuntu 26.04.1 LTS | Released |
+| `v0.4.5` | Statically linked Windows MSVC runtime (`+crt-static`) and removed the `Microsoft.VCRedist.2015+` WinGet dependency | Released |
 | `v0.4.6` | Updated `tiny_http` to `0.12.2` to resolve `RUSTSEC-2026-0729` and `RUSTSEC-2026-0730` | Released |
-| `v0.4.5` | Statically linked Windows MSVC runtime (`+crt-static`) and removed the `Microsoft.VCRedist.2015+` WinGet dependency | Supported |
 | `v0.4.7` | Required an explicit mode flag (`--service`, `--run-throne-service`, `--print-rules`, or `--foreground`) for `throne-sentineld.exe` on Windows so no-arg launches do not arm persistent WFP filters | Current |
 | `v1.0.0` | Native `gpui` desktop UI and signed installers | Planned |
 
